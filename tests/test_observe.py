@@ -68,3 +68,18 @@ def test_resample_outcomes_split_by_reask():
             dict(LINE, repairs=["retry:forced_tool_missing"], status=200),
             dict(LINE, repairs=["retry:empty"], status=502)]
     assert doctor.resample_outcomes(rows) == {"with_reask": [1, 1], "blind": [1, 2]}
+
+
+def test_otel_spans_follow_the_otlp_json_encoding():
+    # OTLP/JSON rules: ids are lowercase hex (16-byte trace, 8-byte span), times are decimal strings
+    # of unix nanoseconds, kind 3 = CLIENT, status code 1 = OK / 2 = ERROR, attributes are key/value
+    import re
+    doc = observe.otel([LINE, dict(LINE, id="def456", status=503)])
+    spans = doc["resourceSpans"][0]["scopeSpans"][0]["spans"]
+    for s in spans:
+        assert re.fullmatch(r"[0-9a-f]{32}", s["traceId"]) and re.fullmatch(r"[0-9a-f]{16}", s["spanId"])
+        assert s["startTimeUnixNano"].isdigit() and int(s["endTimeUnixNano"]) >= int(s["startTimeUnixNano"])
+        assert s["kind"] == 3 and s["status"]["code"] in (1, 2)
+        assert all(set(a) == {"key", "value"} and len(a["value"]) == 1 for a in s["attributes"])
+    assert len({s["spanId"] for s in spans}) == len(spans)
+    json.dumps(doc)  # serialisable as-is

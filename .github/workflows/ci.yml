@@ -17,3 +17,18 @@ jobs:
       - run: for l in evidence/*/ledger*.jsonl; do uv run --no-sync andal verify-ledger "$l" || exit 1; done
       - run: uv run --no-sync andal otel evidence/portal-oss-20b-t900/ledger.jsonl --out /tmp/otel.json
       - run: uv run --no-sync andal demo > /dev/null
+  action:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./
+        with:
+          command: replay
+          path: evidence/portal-v2/traces
+      - id: lint
+        continue-on-error: true
+        uses: ./
+        with:
+          command: lint
+          path: examples/lint_demo
+      - run: test "${{ steps.lint.outcome }}" = failure  # the broken demo agent must fail the lint gate
