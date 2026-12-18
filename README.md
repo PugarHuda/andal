@@ -20,6 +20,8 @@
 >
 > **Upstream.** [openminion#1287](https://github.com/openminion/openminion/issues/1287) was confirmed by the maintainer. The maintainer's answer on [#1286](https://github.com/openminion/openminion/issues/1286) became `strict` mode.
 >
+**[▶ Watch the 3-minute video](https://youtu.be/TPPqlTSFbqY)** · **[Project site](https://andal-site.vercel.app)** (also on [GitHub Pages](https://pugarhuda.github.io/andal/))
+
 ![Without Andal vs with Andal: Portal oss-20b calls delivered 6/24 to 13/16; Claude Haiku control 16/21 to 19/21 tasks; OpenRouter gpt-oss-20b 10/20 to 14/21 tasks, with 95% Wilson intervals](docs/summary.svg)
 
 > **Judging?** [JUDGES.md](JUDGES.md) maps each criterion to its evidence, with a one-minute check for each.
