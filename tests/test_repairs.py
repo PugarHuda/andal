@@ -190,3 +190,16 @@ def test_adversarial_content_is_linear_time():
     for text in ("<tool_call>" + "<tool_call>a" * 20000, "{" + "```" * 20000 + "}", "{" * 50000):
         R.repair_response({"tools": TOOLS}, resp(content=text))
     assert time.monotonic() - started < 2.0
+
+
+def test_parser_differentials_are_closed():
+    call = '{"name": "lookup_order", "arguments": {"order_id": "B"}}'
+    # junk on the fence line is not a language tag -> not promoted
+    text = '```see {"name": "lookup_order", "arguments": {"order_id": "EVIL"}} json\n' + call + '\n```'
+    assert R.repair_response({"tools": TOOLS}, resp(content=text))[1] == []
+    # U+0130 changes length under lower(); trailing prose must still be rejected
+    text = "<tool_call>" + call + "\u0130" * 50 + "</tool_call> then prose"
+    assert R.repair_response({"tools": TOOLS}, resp(content=text))[1] == []
+    # mixed-case tags with Unicode padding still parse when they are the whole message
+    out, applied = R.repair_response({"tools": TOOLS}, resp(content="<TOOL_CALL>" + call + "</Tool_Call>"))
+    assert applied == [R.TEXT_TOOL_CALL]

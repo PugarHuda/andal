@@ -35,7 +35,7 @@ def summarize(bench_dir: Path, ledger_path: Path) -> dict:
     for r in results:
         key = (r["alias"], r["arm"])
         c = cells.setdefault(key, {"runs": 0, "pass": 0, "outcomes": Counter(), "seconds": [], "by_task": defaultdict(lambda: [0, 0]),
-                                   "llm_calls": 0, "repairs": Counter(), "would_repair": Counter(), "http_errors": 0})
+                                   "llm_calls": 0, "delivered": 0, "repairs": Counter(), "would_repair": Counter(), "http_errors": 0})
         c["runs"] += 1
         c["pass"] += r["passed"]
         c["outcomes"][r["outcome"]] += 1
@@ -48,6 +48,7 @@ def summarize(bench_dir: Path, ledger_path: Path) -> dict:
                 c["repairs"].update(line["repairs"])
                 c["would_repair"].update(line["would_repair"])
                 c["http_errors"] += line["status"] != 200
+                c["delivered"] += line["status"] == 200
 
     out = {}
     for (alias, arm), c in sorted(cells.items()):
@@ -61,6 +62,8 @@ def summarize(bench_dir: Path, ledger_path: Path) -> dict:
             "llm_calls": c["llm_calls"],
             "llm_calls_per_run": round(c["llm_calls"] / c["runs"], 1) if c["runs"] else None,
             "http_errors_seen": c["http_errors"],
+            "delivered_200": c["delivered"],
+            "delivered_rate": round(c["delivered"] / c["llm_calls"], 3) if c["llm_calls"] else None,
             "repairs": dict(c["repairs"]), "would_repair": dict(c["would_repair"]),
             "by_task": {t: {"passed": v[0], "runs": v[1]} for t, v in sorted(c["by_task"].items())},
         }
@@ -73,8 +76,8 @@ def render(summary: dict, meta: dict) -> str:
     lines = ["# Andal conformance bench", "",
              f"Tasks: {', '.join(tasks)}. Runs per task per arm: {meta.get('runs', '?')}.",
              "Arm `raw` = same gateway, repairs off (baseline). Arm `andal` = repairs on.", "",
-             "## Pass rate", "", "| Model | raw | andal | delta | raw p50 s | andal p50 s | LLM calls/run (raw/andal) |",
-             "|---|---|---|---|---|---|---|"]
+             "## Pass rate", "", "| Model | raw | andal | delta | raw p50 s | andal p50 s | LLM calls/run (raw/andal) | calls delivered as HTTP 200 (raw -> andal) |",
+             "|---|---|---|---|---|---|---|---|"]
     for a in aliases:
         raw, an = summary.get(f"{a}|raw"), summary.get(f"{a}|andal")
         if not (raw and an):
@@ -82,7 +85,9 @@ def render(summary: dict, meta: dict) -> str:
         d = 100 * (an["pass_rate"] - raw["pass_rate"])
         lines.append(f"| {a} | {raw['passed']}/{raw['runs']} ({pct(raw['passed'], raw['runs'])}) | "
                      f"{an['passed']}/{an['runs']} ({pct(an['passed'], an['runs'])}) | {d:+.0f} pts | "
-                     f"{raw['p50_s']} | {an['p50_s']} | {raw['llm_calls_per_run']} / {an['llm_calls_per_run']} |")
+                     f"{raw['p50_s']} | {an['p50_s']} | {raw['llm_calls_per_run']} / {an['llm_calls_per_run']} | "
+                     f"{raw['delivered_200']}/{raw['llm_calls']} ({pct(raw['delivered_200'], raw['llm_calls'])}) -> "
+                     f"{an['delivered_200']}/{an['llm_calls']} ({pct(an['delivered_200'], an['llm_calls'])}) |")
     lines += ["", "## Pass rate by task (raw -> andal)", "", "| Task | " + " | ".join(aliases) + " |",
               "|---|" + "---|" * len(aliases)]
     for t in tasks:

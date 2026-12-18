@@ -5,9 +5,9 @@ Arm `raw` = same gateway, repairs off (baseline). Arm `andal` = repairs on.
 
 ## Pass rate
 
-| Model | raw | andal | delta | raw p50 s | andal p50 s | LLM calls/run (raw/andal) |
-|---|---|---|---|---|---|---|
-| gpt-oss-20b | 6/7 (86%) | 6/7 (86%) | +0 pts | 18.8 | 15.1 | 7.0 / 8.1 |
+| Model | raw | andal | delta | raw p50 s | andal p50 s | LLM calls/run (raw/andal) | calls delivered as HTTP 200 (raw -> andal) |
+|---|---|---|---|---|---|---|---|
+| gpt-oss-20b | 6/7 (86%) | 6/7 (86%) | +0 pts | 18.8 | 15.1 | 7.0 / 8.1 | 26/49 (53%) -> 36/57 (63%) |
 
 ## Pass rate by task (raw -> andal)
 

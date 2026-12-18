@@ -14,6 +14,8 @@
   "llm_calls": 57,
   "llm_calls_per_run": 8.1,
   "http_errors_seen": 21,
+  "delivered_200": 36,
+  "delivered_rate": 0.632,
   "repairs": {
    "retry:upstream_tool_validation_400": 5,
    "unknown_tool_call_dropped": 3,
@@ -69,6 +71,8 @@
   "llm_calls": 49,
   "llm_calls_per_run": 7.0,
   "http_errors_seen": 23,
+  "delivered_200": 26,
+  "delivered_rate": 0.531,
   "repairs": {},
   "would_repair": {
    "retry:upstream_tool_validation_400": 10,

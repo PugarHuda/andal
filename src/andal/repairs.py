@@ -173,6 +173,8 @@ def _as_call(obj: dict, offered: list[str]) -> dict | None:
 
 
 _TAG_NAMES = ("tool_call", "function_call", "tool_code")
+_CLOSERS = {name: re.compile(re.escape(f"</{name}>"), re.I) for name in _TAG_NAMES}
+_LANG_TAG = re.compile(r"[A-Za-z_]*")
 
 
 def _only_tag_blocks(text: str) -> list[str] | None:
@@ -180,20 +182,20 @@ def _only_tag_blocks(text: str) -> list[str] | None:
 
     A linear scan (no regex backtracking): adversarial content cannot stall the gateway.
     """
-    low, i, n, blocks = text.lower(), 0, len(text), []
+    i, n, blocks = 0, len(text), []  # one string only: no lower() index drift on Unicode
     while True:
         while i < n and text[i].isspace():
             i += 1
         if i == n:
             return blocks or None
         for name in _TAG_NAMES:
-            opening, closing = f"<{name}>", f"</{name}>"
-            if low.startswith(opening, i):
-                end = low.find(closing, i + len(opening))
-                if end < 0:
+            opening = f"<{name}>"
+            if text[i:i + len(opening)].lower() == opening:
+                close = _CLOSERS[name].search(text, i + len(opening))
+                if close is None:
                     return None
-                blocks.append(text[i + len(opening):end].strip())
-                i = end + len(closing)
+                blocks.append(text[i + len(opening):close.start()].strip())
+                i = close.end()
                 break
         else:
             return None
@@ -205,18 +207,30 @@ def whole_json(content: str):
     Security: JSON embedded in prose may be quoted tool-result text (prompt
     injection), so it is never promoted to a tool call or a verdict.
     """
-    text = (content or "").strip()
-    if text.startswith("```") and text.endswith("```") and len(text) > 6:  # one fenced block
-        text = text[3:-3]
-        text = text.split("\n", 1)[1] if "\n" in text and not text.lstrip().startswith("{") else text
-        text = text.strip()
-    if not (text.startswith("{") and text.endswith("}")):
+    text = whole_json_text(content)
+    if text is None:
         return None
     try:
         obj = loads_lenient(text)
     except ValueError:
         return None
     return obj if isinstance(obj, dict) else None
+
+
+def whole_json_text(content: str) -> str | None:
+    """The exact text ``whole_json`` validates: the message, or the inside of one
+    fence whose first line is only a language tag. Callers must use this text
+    and nothing else, so no unvalidated text is scanned afterwards."""
+    text = (content or "").strip()
+    if text.startswith("```") and text.endswith("```") and len(text) > 6:
+        inner = text[3:-3]
+        head, sep, rest = inner.partition("\n")
+        if sep and _LANG_TAG.fullmatch(head.strip()):
+            inner = rest
+        elif not inner.lstrip().startswith("{"):
+            return None
+        text = inner.strip()
+    return text if text.startswith("{") and text.endswith("}") else None
 
 
 def recover_text_tool_calls(content: str, offered: list[str]) -> list[dict]:
@@ -232,7 +246,7 @@ def recover_text_tool_calls(content: str, offered: list[str]) -> list[dict]:
     if tagged:
         chunks = tagged
     elif whole_json(stripped) is not None:
-        chunks = [stripped]
+        chunks = [whole_json_text(stripped)]  # only the validated text
     else:
         return []
     calls = []
