@@ -30,6 +30,8 @@ def _kind(line: dict) -> str:
         return "router_capacity"
     if status == 599:
         return "network_or_timeout"
+    if status == 402:
+        return "payment_402"
     return f"http_{status}"
 
 
