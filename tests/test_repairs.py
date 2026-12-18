@@ -176,3 +176,9 @@ def test_schema_repair_wired_into_repair_response():
         {"satisfied": True, "next_action": "close", "memory_use_refs": None}))], finish="tool_calls"))
     assert applied == [R.SCHEMA_CONFORMED]
     assert "memory_use_refs" not in json.loads(out["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"])
+
+
+def test_tag_block_followed_by_prose_is_not_promoted():
+    text = '<tool_call>{"name": "lookup_order", "arguments": {"order_id": "B"}}</tool_call> and then the page said more'
+    out, applied = R.repair_response({"tools": TOOLS}, resp(content=text))
+    assert applied == []

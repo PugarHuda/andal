@@ -315,7 +315,11 @@ def make_handler(gw: Gateway):
             if host not in ("127.0.0.1", "localhost", "::1") and not gw.config.get("gateway_key"):
                 self._send(403, b'{"error":"non-loopback Host; set gateway_key to serve remotely"}')
                 return True
-            if "application/json" not in (self.headers.get("Content-Type") or ""):
+            if self.headers.get("Origin"):  # browsers send Origin; agent HTTP clients do not
+                self._send(403, b'{"error":"browser-origin requests are not accepted"}')
+                return True
+            ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+            if ctype != "application/json":
                 self._send(415, b'{"error":"Content-Type must be application/json"}')
                 return True
             key = gw.config.get("gateway_key")

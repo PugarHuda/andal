@@ -21,6 +21,7 @@ UNKNOWN_TOOL_DROPPED = "unknown_tool_call_dropped"
 JSON_CONTENT = "json_content_extracted"
 FORCED_FROM_CONTENT = "forced_tool_call_from_content"
 
+_ONLY_TAGS = re.compile(r"(?:\s*<tool_call>.*?</tool_call>\s*)+", re.S)  # nothing but tag blocks
 _FENCE = re.compile(r"```(?:json|tool_call|tool_code)?\s*(.*?)```", re.S | re.I)
 _TAGGED = re.compile(
     r"<(?:tool_call|function_call|tool_code)>\s*(.*?)\s*</(?:tool_call|function_call|tool_code)>",
@@ -176,6 +177,7 @@ def _as_call(obj: dict, offered: list[str]) -> dict | None:
     }
 
 
+_ONLY_TAGS = re.compile(r"(?:\s*<tool_call>.*?</tool_call>\s*)+", re.S)  # nothing but tag blocks
 _FENCE = re.compile(r"^```[a-zA-Z]*\s*(.*?)\s*```$", re.S)
 
 
@@ -207,7 +209,7 @@ def recover_text_tool_calls(content: str, offered: list[str]) -> list[dict]:
     if not content or not offered:
         return []
     stripped = content.strip()
-    if stripped.startswith("<tool_call>"):
+    if _ONLY_TAGS.fullmatch(stripped):
         chunks = _TAGGED.findall(stripped)
     elif whole_json(stripped) is not None:
         chunks = [stripped]

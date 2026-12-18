@@ -147,6 +147,8 @@ def test_handler_blocks_browser_style_requests(tmp_path):
     try:
         # text/plain is what a cross-site form/fetch can send without a CORS preflight
         assert _httpx.post(url, content=b"{}", headers={"Content-Type": "text/plain"}).status_code == 415
+        assert _httpx.post(url, content=b"{}", headers={"Content-Type": "text/plain; x=application/json"}).status_code == 415
+        assert _httpx.post(url, json={}, headers={"Origin": "https://evil.example"}).status_code == 403
         assert _httpx.post(url, json={}, headers={"Host": "evil.example"}).status_code == 403
         server.gateway.config["gateway_key"] = "k"
         assert _httpx.post(url, json={}, headers={"Authorization": "Bearer nope"}).status_code == 401
