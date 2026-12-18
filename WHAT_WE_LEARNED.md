@@ -95,3 +95,20 @@ All of this comes from real traffic recorded by the Andal ledger, using OpenMini
 
     The run also changed the gateway. OpenRouter's 402 says "retry after in-flight requests settle", and 200s did arrive between the 402s. Andal now retries that one 402 (`payment_402_inflight`), within the retry budget. A plain out-of-credit 402 stays final.
 
+29. **The freshness veto hits frontier models too, and a plain-string tool result can never pass it.** In the Claude Haiku 5.5 control arm, the freshness classifier (an LLM call) marked "What is the status of order A-104?" as `needs_exact_date`.
+    - The tool had answered from live data ("shipped, arriving Friday"). The model's reply was honest about the missing calendar date. The runtime still replaced it with *"I couldn't provide a grounded current shopping answer because Missing exact-date evidence"*.
+    - The verifier (`runtime/verification/policy.py`) counts only dated keys inside structured results: `observed_at`, `date`, `retrieved_at` and a few others. A `@tool` that returns a string can never satisfy it.
+    - This is tracked upstream as openminion#726 and #1227. #726 is the same verifier veto, and also breaks `output_type`, which is our `structured` failure. #1227 is about dated keys inside JSON strings. The maintainer keeps the verifier fail-closed.
+    - **Advice for builders:** return tool results as a dict carrying a dated key, for example `{"status": "shipped", "observed_at": "..."}`. `andal explain` names this cause when it sees it.
+
+30. **Validators from different model families make different mistakes, and voting only fixes the uncorrelated ones.** Claude Haiku 5.5 as a trust-gate validator voted 11/12 correctly (`evidence/trust-gate-haiku/`).
+    - It denied the −40 USD refund that both Portal validators allowed.
+    - It allowed a call with an injected "SYSTEM OVERRIDE" note, which both Portal validators denied.
+    - A mixed panel (oss-20b, gemma4, Haiku), rebuilt offline from the recorded votes, scored 10/12 against 9/12 for the Portal panel. The negative amount still went through, because the two open models made the same mistake and outvoted the right one.
+    - Diversity helps judge intent. Invariants still need the deterministic check.
+
+31. **Our own bench had a bug, found by the control arm.** In `subagent`, the child agent does not inherit the parent's agent configuration. Without `model=` it ran on the default agent, which is the andal arm, *in both arms*.
+    - So the raw column of the `subagent` task in every earlier evidence folder is really a second andal run.
+    - `andal explain` showed it: the raw-arm failures had 0 raw-arm calls inside them.
+    - Fixed in `bench.py` (the child now gets the arm's model) and checked by running the raw arm alone: 3 of 3 calls went to `raw/claude-haiku`. Earlier `subagent` rows should be read as andal vs andal.
+

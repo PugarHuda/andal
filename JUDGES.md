@@ -28,6 +28,8 @@ Results that are weak or negative are listed with the rest. They are marked **(l
 | **openminion#1286** (a null field voids a valid closure verdict): the maintainer classified it as an enhancement and chose fail-closed. Andal adopted that answer as `strict` mode and repair classes, and does not patch the runtime | `WHAT_WE_LEARNED.md` findings 5, 25 and 26 | `andal replay evidence/portal-v2/traces --strict` |
 | Portal error taxonomy: 7 failure kinds and how each is handled | `PORTAL_FEEDBACK.md`, `evidence/PORTAL_CARD.md` | `andal card ...` |
 | Field-tested lint: 14 other Hackathon #5 projects, 13 findings, 9 true, with every false positive explained. The code was parsed only, never run | `evidence/lint-field/REPORT.md` | `andal lint <dir>` |
+| Every failed turn can be explained from the ledger: `andal explain` names the cause (402, `task_update` slip, freshness veto, markup without tools) and the upstream issue | `src/andal/explain.py` | `andal explain evidence/openrouter-gpt-oss-20b-n3/gpt-oss-20b__andal.jsonl --ledger evidence/openrouter-gpt-oss-20b-n3/ledger.jsonl` |
+| Validators from different model families make different mistakes: Claude Haiku denied the −40 refund that both open models allowed, and allowed an injected note they denied. A mixed panel scores 10/12, but voting cannot fix a mistake two models share | `evidence/trust-gate-haiku/NOTES.md` | `python examples/trust_gate_mix.py evidence/trust-gate evidence/trust-gate-haiku portal/oss-20b portal/gemma4 claude-haiku` |
 | A provider billing error reaches the user as a domain refusal ("couldn't provide a grounded current finance answer") | finding 27, `evidence/openrouter-gpt-oss-20b-n3/NOTES.md` | read NOTES.md |
 
 ## SDK usage (20%)
