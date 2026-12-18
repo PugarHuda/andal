@@ -2,7 +2,7 @@
 
 # Andal
 
-[![ci](https://github.com/PugarHuda/andal/actions/workflows/ci.yml/badge.svg)](https://github.com/PugarHuda/andal/actions/workflows/ci.yml) ![tests](https://img.shields.io/badge/tests-96-informational) ![openminion](https://img.shields.io/badge/openminion-0.1.27-blue) ![license](https://img.shields.io/badge/license-MIT-green)
+[![ci](https://github.com/PugarHuda/andal/actions/workflows/ci.yml/badge.svg)](https://github.com/PugarHuda/andal/actions/workflows/ci.yml) ![tests](https://img.shields.io/badge/tests-99-informational) ![openminion](https://img.shields.io/badge/openminion-0.1.27-blue) ![license](https://img.shields.io/badge/license-MIT-green)
 
 **A reliability layer for OpenMinion agents on open models.** *Andal* is Indonesian for "reliable".
 
@@ -17,6 +17,8 @@
 > - **Trust gate** with 3 Portal validators: **0 of 9 bad refund calls allowed** once generic checks sit in front of the panel. The panel alone let a −40 USD refund through.
 >
 > **Upstream.** [openminion#1287](https://github.com/openminion/openminion/issues/1287) was confirmed by the maintainer. The maintainer's answer on [#1286](https://github.com/openminion/openminion/issues/1286) became `strict` mode.
+>
+> **Judging?** [JUDGES.md](JUDGES.md) maps each criterion to its evidence, with a one-minute check for each.
 >
 > **Try it with no keys:** `andal demo`, recorded below. What did not work is in [WHAT_WE_LEARNED.md](WHAT_WE_LEARNED.md): task-level pass on Portal is still unproven because Portal was saturated.
 
@@ -70,7 +72,7 @@ with Agent(agent_id="andal-gpt-oss-20b", tools=[...]) as agent:
 
 ```bash
 andal demo                                         # one-minute offline tour of all the live evidence below (add --pause to record it)
-pytest -q                                          # 96 tests; failure shapes come from recorded traffic
+pytest -q                                          # 99 tests; failure shapes come from recorded traffic
 andal fuzz                                         # 88 malformed outputs: raw 4 usable -> andal 60/60 repairable, 0 unsafe promotions
 andal replay evidence/portal-v2/traces             # recorded Portal answers re-run offline: raw vs andal, byte-identical check
 andal report evidence/portal-oss-20b-t900          # re-derives every number from committed JSONL
@@ -81,9 +83,9 @@ andal lint path/to/an/openminion/project
 ### Use it in your own project's CI
 
 ```yaml
-- uses: PugarHuda/andal@v0.2.0        # lint your OpenMinion agent for known runtime traps
+- uses: PugarHuda/andal@v0.2.1        # lint your OpenMinion agent for known runtime traps
   with: {command: lint, path: .}
-- uses: PugarHuda/andal@v0.2.0        # replay your recorded LLM traffic as a regression gate
+- uses: PugarHuda/andal@v0.2.1        # replay your recorded LLM traffic as a regression gate
   with: {command: replay, path: traces/}
 ```
 
