@@ -48,3 +48,9 @@ All of this comes from real traffic recorded by the Andal ledger, using OpenMini
 
 18. **A gateway must read the request body before refusing it.** On Windows, closing a socket with unread data sends a TCP reset, so a client got a connection error instead of our 415 or 403. This showed up as a flaky test. Andal now reads the body, capped at 32 MiB, before any refusal.
 
+
+19. **Failover inside one router cannot beat saturation of the router.** At 21:23 on 18 Dec, `oss-20b`, `qwen` and `gemma4` all answered `503 router_capacity_full` at the same moment. Even 8 retries over 75 s did not help. Failing over between Portal models fixes per-model outages, not whole-router saturation. For that, the fallback chain needs a different upstream (any alias can be a fallback, for example an OpenRouter or self-hosted model). Concurrency also matters here: our first trust-gate run sent 12 validator calls in parallel and got nothing but 503s. Validators now run one call at a time, and a small probe waits until two of three models answer before the panel starts.
+
+20. **Call-level and task-level results need separate statistics.** With 95% Wilson intervals the Portal call-level result is clear: 6/24 delivered raw [12–45%] against 13/16 with Andal [57–93%], and the intervals do not overlap. The task-level result is 0/4 against 0/4 [0–49%], which shows nothing either way. Reporting only the call-level number would overstate what Andal has proved end to end. `andal report` now prints both, with intervals.
+
+21. **A replay gate catches bugs in the replay itself.** The first CI-style replay of live Portal traces diverged on one call. It was a hedged call where both the primary and the backup failed. Replay had not replayed the backup attempt, so every later answer was shifted by one. Live behaviour was correct; the replay was not. A regression test now covers this case.
