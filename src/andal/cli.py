@@ -203,6 +203,13 @@ def cmd_demo(args) -> int:
     print(f"\ncalls delivered as HTTP 200: raw {raw['delivered_200']}/{raw['llm_calls']} "
           f"{report.ci(raw['delivered_200'], raw['llm_calls'])} -> andal {an['delivered_200']}/{an['llm_calls']} "
           f"{report.ci(an['delivered_200'], an['llm_calls'])} (95% Wilson)")
+    from collections import Counter
+    from .repairs import repair_class
+    by = Counter()
+    for rid, n in an["repairs"].items():
+        by[repair_class(rid.split(":", 1)[0] if ":" in rid else rid)] += n
+    print(f"repairs behind it: {by['transport']} transport, {by['lossless']} lossless, {by['lenient']} lenient "
+          "(lenient = changing what the model said; `strict: true` turns it off)")
 
     step("2. Replay: recorded Portal answers through today's code, offline")
     rows = replay.replay_dir(ev / "portal-v2" / "traces", Path(tempfile.gettempdir()) / "andal-demo-replay.jsonl")
