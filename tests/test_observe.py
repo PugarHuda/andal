@@ -54,3 +54,17 @@ def test_verify_ledger_anchor(tmp_path):
     gw.record({"model": "m"}, out, gw.resolve("gpt-oss-20b"), 0.0)
     assert cli.main(["verify-ledger", str(tmp_path / "l.jsonl"), "--anchor", str(tmp_path / "A.md")]) == 0
     assert gw._last_hash in (tmp_path / "A.md").read_text()
+
+
+def test_pass_hat_k_rewards_consistency():
+    steady = {"a": [3, 3], "b": [0, 3]}
+    flaky = {"a": [2, 3], "b": [1, 3]}
+    assert report.pass_hat_k(steady, 1) == report.pass_hat_k(flaky, 1) == 0.5
+    assert report.pass_hat_k(steady, 3) == 0.5 and report.pass_hat_k(flaky, 3) == 0.0
+
+
+def test_resample_outcomes_split_by_reask():
+    rows = [dict(LINE, repairs=["retry:empty", "reask_with_error"], status=200),
+            dict(LINE, repairs=["retry:forced_tool_missing"], status=200),
+            dict(LINE, repairs=["retry:empty"], status=502)]
+    assert doctor.resample_outcomes(rows) == {"with_reask": [1, 1], "blind": [1, 2]}
