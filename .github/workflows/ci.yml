@@ -32,3 +32,36 @@ jobs:
           command: lint
           path: examples/lint_demo
       - run: test "${{ steps.lint.outcome }}" = failure  # the broken demo agent must fail the lint gate
+  otel-collector:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv venv --python 3.12 && uv pip install -e .
+      - name: Real OpenTelemetry Collector accepts the export
+        run: |
+          cat > /tmp/otelcol.yaml <<'YAML'
+          receivers:
+            otlp:
+              protocols:
+                http:
+                  endpoint: 0.0.0.0:4318
+          exporters:
+            debug:
+              verbosity: basic
+          service:
+            pipelines:
+              traces:
+                receivers: [otlp]
+                exporters: [debug]
+          YAML
+          docker run -d --name otelcol -p 4318:4318 -v /tmp/otelcol.yaml:/etc/otelcol-contrib/config.yaml otel/opentelemetry-collector-contrib:latest
+          for i in $(seq 1 30); do curl -s -o /dev/null localhost:4318 && break; sleep 1; done
+          uv run --no-sync andal otel evidence/portal-v2/ledger.jsonl --out /tmp/otel.json
+          code=$(curl -s -o /tmp/resp -w '%{http_code}' -H 'Content-Type: application/json' --data @/tmp/otel.json localhost:4318/v1/traces)
+          cat /tmp/resp; echo; echo "HTTP $code"
+          test "$code" = 200
+          sleep 3
+          docker logs otelcol 2>&1 | tail -5
+          # the debug exporter logs one line per batch it received, with its span count
+          docker logs otelcol 2>&1 | grep -E '"spans": [1-9]'
