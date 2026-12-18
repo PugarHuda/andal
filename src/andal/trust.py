@@ -160,7 +160,7 @@ def positive(*fields: str) -> Check:
 def matches(field: str, pattern: str) -> Check:
     """The field, when present, must match the whole pattern (an id format, not a guess at intent)."""
     import re
-    rx = re.compile(pattern)
+    rx = re.compile(pattern, re.ASCII)  # \d must not accept other scripts' digits (A-١٠٤ is a look-alike id)
 
     def check(tool: str, args: dict) -> str | None:
         if field in args and not (isinstance(args[field], str) and rx.fullmatch(args[field])):
