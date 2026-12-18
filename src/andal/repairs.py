@@ -49,11 +49,15 @@ def _balanced_objects(text: str) -> list[str]:
     return out
 
 
-def loads_lenient(text: str) -> Any:
-    """json.loads with the fixes open models most often need. Raises ValueError."""
+def loads_lenient(text: str, fences: bool = True) -> Any:
+    """json.loads with the fixes open models most often need. Raises ValueError.
+
+    ``fences=False`` parses exactly ``text``: no searching inside it for a fenced
+    block, so the parsed object is always the text that was validated.
+    """
     candidates = [text.strip()]
     cleaned = text.strip()
-    m = _FENCE.search(cleaned)
+    m = _FENCE.search(cleaned) if fences else None
     if m:
         candidates.append(m.group(1).strip())
     # trailing commas before } or ]
@@ -211,7 +215,7 @@ def whole_json(content: str):
     if text is None:
         return None
     try:
-        obj = loads_lenient(text)
+        obj = loads_lenient(text, fences=False)
     except ValueError:
         return None
     return obj if isinstance(obj, dict) else None
@@ -230,6 +234,8 @@ def whole_json_text(content: str) -> str | None:
         elif not inner.lstrip().startswith("{"):
             return None
         text = inner.strip()
+    if "```" in text:  # a second fence inside: ambiguous, refuse
+        return None
     return text if text.startswith("{") and text.endswith("}") else None
 
 
@@ -244,26 +250,19 @@ def recover_text_tool_calls(content: str, offered: list[str]) -> list[dict]:
     stripped = content.strip()
     tagged = _only_tag_blocks(stripped)
     if tagged:
-        chunks = tagged
-    elif whole_json(stripped) is not None:
-        chunks = [whole_json_text(stripped)]  # only the validated text
+        objects = [whole_json(block) for block in tagged]  # each block must itself be one JSON object
     else:
-        return []
+        objects = [whole_json(stripped)]
     calls = []
-    for chunk in chunks:
-        for raw in _balanced_objects(chunk):
-            try:
-                obj = loads_lenient(raw)
-            except ValueError:
-                continue
-            if not isinstance(obj, dict):
-                continue
-            # OpenMinion's text tool contract: {"tool_calls":[{"name":..,"arguments":..}]}
-            inner = obj.get("tool_calls")
-            for item in inner if isinstance(inner, list) else [obj]:
-                call = _as_call(item, offered) if isinstance(item, dict) else None
-                if call:
-                    calls.append(call)
+    for obj in objects:  # the parsed objects themselves: nothing is re-scanned
+        if obj is None:
+            continue
+        # OpenMinion's text tool contract: {"tool_calls":[{"name":..,"arguments":..}]}
+        inner = obj.get("tool_calls")
+        for item in inner if isinstance(inner, list) else [obj]:
+            call = _as_call(item, offered) if isinstance(item, dict) else None
+            if call:
+                calls.append(call)
     return calls
 
 
