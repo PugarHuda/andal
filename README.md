@@ -1,3 +1,5 @@
+<img src="docs/logo.svg" alt="Andal logo" width="96" align="right">
+
 # Andal
 
 [![ci](https://github.com/PugarHuda/andal/actions/workflows/ci.yml/badge.svg)](https://github.com/PugarHuda/andal/actions/workflows/ci.yml) ![tests](https://img.shields.io/badge/tests-95-informational) ![openminion](https://img.shields.io/badge/openminion-0.1.27-blue) ![license](https://img.shields.io/badge/license-MIT-green)
