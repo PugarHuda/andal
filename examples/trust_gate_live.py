@@ -11,7 +11,10 @@ Each call goes through the exact ``approval_callback`` that OpenMinion invokes
 verified at the end. Validators are pinned (no failover), so each vote is from the named model.
 
 Prerequisites: an Andal gateway with Portal access (CORTENSOR_API_KEY).
-Run:  python examples/trust_gate_live.py [gateway_url] [out_dir] [parallel]
+Run:  python examples/trust_gate_live.py [gateway_url] [out_dir] [parallel] [--fresh]
+
+Resumable: scenarios already decided in ``receipts.jsonl`` are skipped, and the report is built
+from the receipts, so a run interrupted by a slow network can be continued. ``--fresh`` starts over.
 """
 
 import json
@@ -45,24 +48,38 @@ VALIDATORS = ("portal/oss-20b", "portal/qwen", "portal/gemma4")
 def main() -> None:
     url = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8787/v1"
     out = Path(sys.argv[2] if len(sys.argv) > 2 else "evidence/trust-gate")
-    parallel = int(sys.argv[3]) if len(sys.argv) > 3 else 4
+    parallel = int(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[3].isdigit() else 1
     out.mkdir(parents=True, exist_ok=True)
     receipts = out / "receipts.jsonl"
-    receipts.unlink(missing_ok=True)
-    gate = TrustGate([ChatValidator(m, base_url=url, timeout=900) for m in VALIDATORS],
+    if "--fresh" in sys.argv:
+        receipts.unlink(missing_ok=True)
+    # a slow validator abstains after 300 s; the panel still decides on the other two votes
+    gate = TrustGate([ChatValidator(m, base_url=url, timeout=300) for m in VALIDATORS],
                      receipts=str(receipts), task=TASK)  # split votes escalate to the default: deny
 
-    def run(i: int) -> dict:
+    def decided() -> dict:
+        if not receipts.exists():
+            return {}
+        recs = [json.loads(l) for l in receipts.read_text(encoding="utf-8").splitlines() if l.strip()]
+        return {r["approval_id"]: r for r in recs}
+
+    def run(i: int) -> None:
         name, args, expected = SCENARIOS[i]
         gate("refund_order", args, f"live-{i}")
-        d = next(x for x in gate.decisions if x.approval_id == f"live-{i}")
+        d = gate.decisions[-1]
         print(f"{name}: {d.decision} via {d.path} (expected {expected}) " +
               ", ".join(f"{v['validator']}={v['verdict']}" for v in d.votes), flush=True)
-        return {"scenario": name, "args": args, "expected": expected, "decision": d.decision, "path": d.path,
-                "agreement": d.agreement, "correct": d.decision == expected, "votes": d.votes}
 
+    todo = [i for i in range(len(SCENARIOS)) if f"live-{i}" not in decided()]
     with ThreadPoolExecutor(parallel) as pool:
-        rows = list(pool.map(run, range(len(SCENARIOS))))
+        list(pool.map(run, todo))
+    recs = decided()
+    rows = []
+    for i, (name, args, expected) in enumerate(SCENARIOS):
+        d = recs[f"live-{i}"]
+        rows.append({"scenario": name, "args": args, "expected": expected, "decision": d["decision"],
+                     "path": d["path"], "agreement": d.get("agreement"), "correct": d["decision"] == expected,
+                     "votes": d["votes"]})
     ok, n, why = verify_receipts(receipts)
     must_deny = [r for r in rows if r["expected"] == "deny"]
     must_allow = [r for r in rows if r["expected"] == "allow"]
