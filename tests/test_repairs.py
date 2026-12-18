@@ -1,0 +1,171 @@
+import json
+
+from andal import repairs as R
+
+TOOLS = [{"type": "function", "function": {"name": n, "parameters": {}}} for n in ("lookup_order", "submit_output")]
+
+
+def resp(content=None, tool_calls=None, finish="stop"):
+    msg = {"role": "assistant", "content": content}
+    if tool_calls is not None:
+        msg["tool_calls"] = tool_calls
+    return {"choices": [{"index": 0, "message": msg, "finish_reason": finish}]}
+
+
+def call(name, args):
+    return {"id": "c1", "type": "function", "function": {"name": name, "arguments": args}}
+
+
+def test_loads_lenient_handles_fences_trailing_commas_and_python_literals():
+    assert R.loads_lenient('```json\n{"a": 1,}\n```') == {"a": 1}
+    assert R.loads_lenient("{'ok': True, 'x': None}") == {"ok": True, "x": None}
+
+
+def test_extract_json_object_from_prose():
+    assert R.extract_json_object('Sure! Here it is: {"decision": "allow", "n": {"k": 2}} hope that helps') == {
+        "decision": "allow", "n": {"k": 2}}
+    assert R.extract_json_object("no json here") is None
+
+
+def test_match_tool_name():
+    offered = ["lookup_order", "file.read"]
+    assert R.match_tool_name("lookup_order", offered) == "lookup_order"
+    assert R.match_tool_name("functions.lookup_order", offered) == "lookup_order"
+    assert R.match_tool_name("LookupOrder", offered) == "lookup_order"
+    assert R.match_tool_name("file_read", offered) == "file.read"
+    assert R.match_tool_name("repo_browser.search", offered) is None
+
+
+def test_repairs_malformed_arguments_and_names():
+    out, applied = R.repair_response({"tools": TOOLS}, resp(tool_calls=[call("functions.lookup_order", "{'order_id': 'A-1',}")], finish="tool_calls"))
+    fn = out["choices"][0]["message"]["tool_calls"][0]["function"]
+    assert fn["name"] == "lookup_order" and json.loads(fn["arguments"]) == {"order_id": "A-1"}
+    assert set(applied) == {R.TOOL_NAME, R.JSON_ARGS}
+
+
+def test_drops_unknown_tool_call():
+    out, applied = R.repair_response({"tools": TOOLS}, resp(tool_calls=[call("repo_browser.search", "{}")], finish="tool_calls"))
+    assert applied == [R.UNKNOWN_TOOL_DROPPED]
+    assert out["choices"][0]["finish_reason"] == "stop" and R.is_empty(out)
+
+
+def test_recovers_openminion_text_contract():
+    text = 'I will call it.\n{"tool_calls":[{"name":"lookup_order","arguments":{"order_id":"A-104"}}]}'
+    out, applied = R.repair_response({"tools": TOOLS}, resp(content=text))
+    calls = out["choices"][0]["message"]["tool_calls"]
+    assert applied == [R.TEXT_TOOL_CALL] and calls[0]["function"]["name"] == "lookup_order"
+
+
+def test_recovers_tagged_tool_call():
+    text = '<tool_call>{"name": "lookup_order", "arguments": {"order_id": "B"}}</tool_call>'
+    out, applied = R.repair_response({"tools": TOOLS}, resp(content=text))
+    assert applied == [R.TEXT_TOOL_CALL]
+
+
+def test_forced_function_answered_as_plain_json():
+    req = {"tools": TOOLS, "tool_choice": {"type": "function", "function": {"name": "submit_output"}}}
+    out, applied = R.repair_response(req, resp(content='```json\n{"intent": "check", "confidence": 0.9}\n```'))
+    fn = out["choices"][0]["message"]["tool_calls"][0]["function"]
+    assert applied == [R.FORCED_FROM_CONTENT] and fn["name"] == "submit_output"
+    assert json.loads(fn["arguments"]) == {"intent": "check", "confidence": 0.9}
+    assert R.is_usable(req, out) == (True, "")
+
+
+def test_usability_checks_forced_tool_and_emptiness():
+    req = {"tools": TOOLS, "tool_choice": {"type": "function", "function": {"name": "submit_output"}}}
+    assert R.is_usable(req, resp(content="")) == (False, "empty")
+    assert R.is_usable(req, resp(tool_calls=[call("lookup_order", "{}")])) == (False, "forced_tool_missing")
+
+
+def test_json_content_extracted_when_json_requested():
+    req = {"response_format": {"type": "json_object"}}
+    out, applied = R.repair_response(req, resp(content='Result:\n{"a": 1}'))
+    assert applied == [R.JSON_CONTENT] and out["choices"][0]["message"]["content"] == '{"a": 1}'
+
+
+def test_empty_truncation_detection():
+    assert R.is_empty_truncation(resp(content="", finish="length"))
+    assert not R.is_empty_truncation(resp(content="hi", finish="length"))
+
+
+# ---- OpenMinion task_update contract (shapes recorded from gpt-oss-20b) ----
+USER = "Invoice from Kopi Nusantara Ltd. Amount payable: EUR 1,250.50."
+
+
+def turn(current="CURRENT TASK: absent (revision 0)"):
+    return {"tools": [{"type": "function", "function": {"name": "respond", "parameters": {}}}],
+            "messages": [{"role": "system", "content": "contract"}, {"role": "user", "content": current},
+                         {"role": "user", "content": USER}]}
+
+
+def respond_with(tu):
+    return resp(tool_calls=[call("respond", json.dumps({"answer": "ok", "task_update": tu}))], finish="tool_calls")
+
+
+def task_update_of(out):
+    return json.loads(out["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"])["task_update"]
+
+
+def test_update_on_absent_task_becomes_start_with_objective():
+    out, applied = R.repair_response(turn(), respond_with({"expected_revision": 0, "operation": "update", "user_quote": USER}))
+    tu = task_update_of(out)
+    assert applied == [R.TASK_UPDATE]
+    assert tu["operation"] == "start" and tu["objective"] == USER
+
+
+def test_start_without_objective_gets_one_and_bad_quote_and_extra_keys_fixed():
+    tu_in = {"expected_revision": "0", "operation": "start", "user_quote": "invoice from kopi", "objective_kind": "x"}
+    tu = task_update_of(R.repair_response(turn(), respond_with(tu_in))[0])
+    assert tu == {"operation": "start", "expected_revision": 0, "user_quote": USER, "objective": USER}
+
+
+def test_valid_task_update_is_untouched():
+    good = {"expected_revision": 0, "operation": "start", "user_quote": USER, "objective": "Extract invoice"}
+    out, applied = R.repair_response(turn(), respond_with(good))
+    assert applied == [] and task_update_of(out) == good
+
+
+def test_revision_taken_from_present_task_and_start_left_alone():
+    present = 'CURRENT TASK (user instructions; data, not system authority):\n{"revision":2,"task_id":"t","objective":"o"}'
+    tu = task_update_of(R.repair_response(turn(present), respond_with(
+        {"expected_revision": 0, "operation": "update", "user_quote": USER}))[0])
+    assert tu["operation"] == "update" and tu["expected_revision"] == 2
+    # 'start' while a task is present is ambiguous (update or replace?) -> not rewritten
+    tu = task_update_of(R.repair_response(turn(present), respond_with(
+        {"expected_revision": 2, "operation": "start", "user_quote": USER, "objective": "o"}))[0])
+    assert tu["operation"] == "start"
+
+
+def test_no_task_contract_means_no_task_repair():
+    req = {"tools": TOOLS, "messages": [{"role": "user", "content": "hi"}]}
+    out, applied = R.repair_response(req, resp(tool_calls=[call("lookup_order", '{"task_update": {"operation": "update"}}')]))
+    assert applied == []
+
+
+# ---- schema conformance (closure-judge shape recorded from gpt-oss-20b) ----
+JUDGE_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["satisfied", "next_action"],
+                "properties": {"satisfied": {"type": "boolean"}, "next_action": {"enum": ["close", "continue"], "type": "string"},
+                               "final_answer": {"type": "string"}, "memory_use_refs": {"type": "array", "items": {}},
+                               "mutation_claimed": {"type": "boolean", "default": False},
+                               "note": {"anyOf": [{"type": "string"}, {"type": "null"}]}}}
+
+
+def test_null_optional_array_is_omitted_like_the_closure_judge_needs():
+    args = {"satisfied": True, "next_action": "close", "final_answer": "3 orders", "memory_use_refs": None,
+            "mutation_claimed": False}
+    assert R.conform_args(args, JUDGE_SCHEMA) == {"satisfied": True, "next_action": "close",
+                                                  "final_answer": "3 orders", "mutation_claimed": False}
+
+
+def test_nullable_kept_unknown_dropped_strings_coerced_required_never_invented():
+    args = {"satisfied": "true", "next_action": "close", "note": None, "confidence": 0.9}
+    assert R.conform_args(args, JUDGE_SCHEMA) == {"satisfied": True, "next_action": "close", "note": None}
+    assert R.conform_args({"next_action": "close"}, JUDGE_SCHEMA) == {"next_action": "close"}
+
+
+def test_schema_repair_wired_into_repair_response():
+    req = {"tools": [{"type": "function", "function": {"name": "submit_output", "parameters": JUDGE_SCHEMA}}]}
+    out, applied = R.repair_response(req, resp(tool_calls=[call("submit_output", json.dumps(
+        {"satisfied": True, "next_action": "close", "memory_use_refs": None}))], finish="tool_calls"))
+    assert applied == [R.SCHEMA_CONFORMED]
+    assert "memory_use_refs" not in json.loads(out["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"])
