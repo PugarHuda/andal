@@ -65,9 +65,9 @@ andal lint path/to/an/openminion/project
 ### Use it in your own project's CI
 
 ```yaml
-- uses: PugarHuda/andal@master        # lint your OpenMinion agent for known runtime traps
+- uses: PugarHuda/andal@v0.2.0        # lint your OpenMinion agent for known runtime traps
   with: {command: lint, path: .}
-- uses: PugarHuda/andal@master        # replay your recorded LLM traffic as a regression gate
+- uses: PugarHuda/andal@v0.2.0        # replay your recorded LLM traffic as a regression gate
   with: {command: replay, path: traces/}
 ```
 
