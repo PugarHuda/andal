@@ -12,3 +12,7 @@ jobs:
       - run: uv run --no-sync andal doctor --ledger evidence/pilot-gpt-oss-20b/ledger.jsonl > /dev/null
       - run: uv run --no-sync andal fuzz --out /tmp/fuzz.md
       - run: docker build -q -t andal .
+      # evidence regression gate: every committed live trace must replay to the answer delivered live
+      - run: for d in evidence/*/traces; do if [ -d "$d" ]; then uv run --no-sync andal replay "$d" > /dev/null || exit 1; fi; done
+      - run: for l in evidence/*/ledger*.jsonl; do uv run --no-sync andal verify-ledger "$l" || exit 1; done
+      - run: uv run --no-sync andal otel evidence/portal-oss-20b-t900/ledger.jsonl --out /tmp/otel.json

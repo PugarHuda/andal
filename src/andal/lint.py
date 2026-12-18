@@ -112,12 +112,13 @@ def check_python(path: Path, rel: str, project: dict | None = None) -> list[Find
     for ident, (exposed, fn, call) in tools.items():
         if call is not None:
             scope = _const(_kw(call, "min_scope"))
-            if isinstance(scope, str) and scope.upper() not in VALID_SCOPES:
+            # case matters: a lowercase "read_only" is classified as a read but still crashes at run time (#1287)
+            if isinstance(scope, str) and scope not in VALID_SCOPES:
                 findings.append(Finding(
                     "invalid-min-scope", "error", rel, call.lineno,
                     f"@tool {exposed!r} uses min_scope={scope!r}. The decorator accepts it, then the run fails after "
                     f"approval with RUNTIME_ERROR {scope!r} (reproduced on 0.1.27).",
-                    "openminion#1105, openminion#1124", f"Use one of {sorted(VALID_SCOPES)}."))
+                    "openminion#1287, openminion#1105, openminion#1124", f"Use one of {sorted(VALID_SCOPES)}."))
         if fn.args.vararg or fn.args.kwarg:
             findings.append(Finding(
                 "tool-varargs", "warn", rel, fn.lineno,

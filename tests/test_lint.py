@@ -126,3 +126,10 @@ def test_trajectory_is_an_ordered_subsequence():
     assert trajectory_ok("tool_chain", log) is True
     assert trajectory_ok("tool_chain", list(reversed(log))) is False
     assert trajectory_ok("structured", log) is None
+
+
+def test_lowercase_scope_is_flagged_because_it_crashes_at_run_time(tmp_path):
+    (tmp_path / "a.py").write_text(
+        "from openminion import tool\n@tool(min_scope='read_only', idempotent=True)\ndef f(x: str) -> str:\n    return x\n")
+    from andal import lint
+    assert [f.rule for f in lint.scan(tmp_path)] == ["invalid-min-scope"]

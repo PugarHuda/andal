@@ -169,6 +169,8 @@ def _portal(script_by_model, tmp_path, **cfg):
         model = json.loads(req.content)["model"]
         seen.append(model)
         item = script_by_model[model].pop(0)
+        if callable(item):  # a slow upstream: the function sleeps, then returns or raises
+            item = item()
         if isinstance(item, Exception):
             raise item
         return item
@@ -297,3 +299,21 @@ def test_tool_contract_without_forced_tool_reasks_with_portal_message(tmp_path):
     gw, seen = _portal({"oss-20b": [violation, ok("fine")]}, tmp_path)
     out, _ = gw.complete(req)
     assert out.status == 200 and "reask_with_error" in out.repairs
+
+
+def test_replay_of_a_hedge_where_both_attempts_failed(tmp_path):
+    # backup started but nobody won: replay must still consume the backup's recorded answer
+    from andal import replay
+    def slow_failure():
+        G.time.sleep(0.3)
+        return httpx.ConnectError("t")
+
+    gw, _ = _portal({"oss-20b": [slow_failure], "qwen": [httpx.ConnectError("t"), httpx.Response(503, text="busy")],
+                     "gemma4": [httpx.Response(503, text="busy")]}, tmp_path, hedge_after_seconds=0.01, max_retries=0,
+                    trace_dir=str(tmp_path / "tr"))
+    out, route = gw.complete(dict(PLAIN))
+    gw.record(dict(PLAIN), out, route, G.time.monotonic())
+    trace = json.loads(next((tmp_path / "tr").glob("*.json")).read_text())
+    assert any(t.get("hedge") == "backup" for t in trace["trail"])
+    row = replay.replay_trace(trace, str(tmp_path / "rl.jsonl"))
+    assert row["matches"] and row["repairs"] == out.repairs

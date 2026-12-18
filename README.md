@@ -1,6 +1,6 @@
 # Andal
 
-[![ci](https://github.com/PugarHuda/andal/actions/workflows/ci.yml/badge.svg)](https://github.com/PugarHuda/andal/actions/workflows/ci.yml) ![tests](https://img.shields.io/badge/tests-68-informational) ![openminion](https://img.shields.io/badge/openminion-0.1.27-blue) ![license](https://img.shields.io/badge/license-MIT-green)
+[![ci](https://github.com/PugarHuda/andal/actions/workflows/ci.yml/badge.svg)](https://github.com/PugarHuda/andal/actions/workflows/ci.yml) ![tests](https://img.shields.io/badge/tests-83-informational) ![openminion](https://img.shields.io/badge/openminion-0.1.27-blue) ![license](https://img.shields.io/badge/license-MIT-green)
 
 **A reliability layer for OpenMinion agents on open models.** *Andal* is Indonesian for "reliable".
 
@@ -14,7 +14,8 @@ Andal has five parts:
 | **Bench** | A conformance suite of 7 tasks that exercises the OpenMinion SDK building blocks. Every model runs it twice: `raw` (repairs off) and `andal` (repairs on). | `andal bench`, `andal report` |
 | **Trust gate** | An `approval_callback` that asks N independent models to vote before a dangerous tool runs. Every decision goes into a hash-chained receipt log. This is Cortensor's redundant-inference idea applied to agent permissions. | `andal.trust.TrustGate` |
 | **Doctor and lint** | Doctor diagnoses each model from the ledger and writes a per-model gateway profile back into the config (`--apply`: observe → diagnose → tune). Lint statically catches OpenMinion traps that are tracked upstream, each with its issue link; it was run on 10 other Hackathon #5 projects. | `andal doctor --apply`, `andal lint` |
-| **Proof tools** | Replay re-runs recorded upstream answers through the gateway offline, so every rescue can be checked without keys. Fuzz feeds 28 deterministic malformed-output mutations through the repair layer and fails on any unsafe promotion. | `andal replay`, `andal fuzz` |
+| **Proof tools** | Replay re-runs recorded upstream answers through the gateway offline, so every rescue can be checked without keys; CI does this on every push. Fuzz feeds 28 deterministic malformed-output mutations, plus every real answer in the traces, through the repair layer and fails on any unsafe promotion. | `andal replay`, `andal fuzz --corpus` |
+| **Operator views** | A live per-model terminal view, an OpenTelemetry export (gen_ai semantic conventions, one child span per upstream attempt) for Jaeger, Tempo or Langfuse, and ledger head-hash anchoring. | `andal top`, `andal otel`, `andal verify-ledger --anchor` |
 
 The `claude-haiku` alias (Claude Haiku 5.5 through the official `anthropic` SDK, translated to and from the OpenAI format) is a **control arm**, not a Cortensor model. A frontier model running the same tasks shows which failures come from the open models' output format and which come from the tasks themselves. It can also serve as one more trust-gate validator.
 
@@ -47,7 +48,7 @@ with Agent(agent_id="andal-gpt-oss-20b", tools=[...]) as agent:
 ### Verify offline, no API key needed
 
 ```bash
-pytest -q                                          # 68 tests; failure shapes come from recorded traffic
+pytest -q                                          # 83 tests; failure shapes come from recorded traffic
 andal fuzz                                         # 88 malformed outputs: raw 4 usable -> andal 60/60 repairable, 0 unsafe promotions
 andal replay evidence/portal-v2/traces             # recorded Portal answers re-run offline: raw vs andal, byte-identical check
 andal report evidence/portal-oss-20b-t900          # re-derives every number from committed JSONL
@@ -109,6 +110,12 @@ Cortensor Portal serves several models behind one API, and on a bad evening they
 
 With `hedge_after_seconds` set, a call still silent after that many seconds is also sent to the first fallback, and the first usable answer wins (the "tail at scale" pattern; Portal's p95 is 437 s against a p50 of 24 s). `andal doctor --apply` turns this on per model when the ledger shows a failure rate of 20% or more, with the hedge delay set to that model's median latency.
 
+A **circuit breaker** keeps the chain from wasting time on a model that is down: after two upstream failures in a row, that model goes to the back of every fallback chain for 60 s (`cooldown_skip:<alias>` in the ledger). A Portal answer that comes back as a tool-contract error is not an outage and does not trip it.
+
+A **quota guard** protects the free plan (200k tokens per rolling 2 h, failed calls included). The gateway counts tokens per upstream, seeds the count from its own ledger on restart, and refuses locally with `429 andal_quota_guard` before the account runs dry mid-run.
+
+When the gateway resamples, it says why (**re-ask**): the retry carries one short note, such as "the call to `submit_output` was missing required arguments: verdict", instead of repeating the same request blindly. For the closure judge and other forced calls, `consensus_samples: 3` samples the call three times and delivers the majority (`consensus:2/3`). This is Cortensor's redundant-inference idea applied inside one agent turn. It costs three times the tokens, so it is off by default.
+
 Two guard rails: the `raw/` arm never fails over (it is the baseline), and trust-gate validators send `"andal": {"pin": true}`, so a vote attributed to `portal/qwen` can never be answered by another model through failover. Otherwise two "independent" validators could silently be the same model.
 
 ## Security notes
@@ -123,16 +130,18 @@ Two guard rails: the `raw/` arm never fails over (it is the baseline), and trust
 
 | Run | Upstream | Calls delivered as HTTP 200 (raw → andal) | Task pass (raw → andal) |
 |---|---|---|---|
-| `evidence/portal-oss-20b-t900/` | **Cortensor Portal** `oss-20b`, during its "Partial service disruption" | **6/24 (25%) → 13/16 (81%)** | 0/4 → 0/4 (turns hit the 900 s timeout: p50 latency 112 s per call, about 8 calls per turn) |
+| `evidence/portal-oss-20b-t900/` | **Cortensor Portal** `oss-20b`, during its "Partial service disruption" | **6/24 (25%) [95% CI 12–45%] → 13/16 (81%) [57–93%]**. The intervals do not overlap. | 0/4 → 0/4 (turns hit the 900 s timeout: p50 latency 112 s per call, about 8 calls per turn) |
 | `evidence/pilot-gpt-oss-20b/` | OpenRouter `gpt-oss-20b` | see REPORT.md | 6/7 → 6/7 (N=1). It found the closure-judge null-argument and `task_update` failure modes, which are now repaired |
 
-The Portal run shows what the gateway is for: the same agent traffic, where Andal turned three out of four failed upstream calls into responses OpenMinion could use. This includes live `forced_tool_emulated` recoveries from Portal's `model_tool_contract_violation`. A longer-timeout Portal run is in progress (see `STATUS.md`). Every number can be re-derived with `andal report <dir>`.
+The Portal run shows what the gateway is for. On the same agent traffic, Andal turned three out of four failed upstream calls into responses OpenMinion could use, including live `forced_tool_emulated` recoveries from Portal's `model_tool_contract_violation`. At the call level the difference is statistically clear.
+
+At the task level it is not yet. Both arms passed 0/4, because every turn hit the 900 s timeout at Portal's latency that evening, so this run cannot show a task-level effect either way. We report it as it is. Every number, including the intervals, can be re-derived with `andal report <dir>`, which also writes `REPORT.html`.
 
 ## Layout
 
 ```
-src/andal/  gateway.py repairs.py replay.py fuzz.py omconfig.py bench.py report.py trust.py doctor.py lint.py claude.py cli.py
-tests/      repairs, gateway (mock transport: failover, hedging, hash chain, replay), trust, lint, doctor, fuzz
+src/andal/  gateway.py repairs.py replay.py fuzz.py observe.py omconfig.py bench.py report.py trust.py doctor.py lint.py claude.py cli.py
+tests/      repairs, gateway (mock transport: failover, hedging, breaker, quota, consensus, hash chain, replay), trust, lint, doctor, fuzz, observe
 evidence/   portal-*/ bench runs + ledgers, trust-gate/ live receipts, fuzz/, lint-field/
 examples/   trusted_refund.py (agent + trust gate), trust_gate_live.py (live Portal panel)
 PORTAL_FEEDBACK.md  Cortensor Portal error taxonomy and product suggestions from live traffic

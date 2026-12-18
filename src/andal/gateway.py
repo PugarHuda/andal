@@ -274,7 +274,8 @@ class Gateway:
 
         The first usable answer wins. Returns ((status, body, text), route)."""
         good = lambda r: r[0] == 200 and isinstance(r[1], dict) and bool(r[1].get("choices"))
-        if self.replay_hedges is not None:  # replay: same calls, recorded winner
+        if self.replay_hedges is not None:  # replay: same calls, recorded outcome
+            # "" = the backup never started; "*" = it started and neither won; else the winner's alias
             winner = self.replay_hedges.pop(0) if self.replay_hedges else ""
             first = self._attempt(primary, payload, out, "primary")
             if not winner:
