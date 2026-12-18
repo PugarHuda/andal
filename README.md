@@ -1,5 +1,7 @@
 # Andal
 
+[![ci](https://github.com/PugarHuda/andal/actions/workflows/ci.yml/badge.svg)](https://github.com/PugarHuda/andal/actions/workflows/ci.yml) ![tests](https://img.shields.io/badge/tests-68-informational) ![openminion](https://img.shields.io/badge/openminion-0.1.27-blue) ![license](https://img.shields.io/badge/license-MIT-green)
+
 **A reliability layer for OpenMinion agents on open models.** *Andal* is Indonesian for "reliable".
 
 OpenMinion turns one user turn into 7–10 LLM calls: a freshness classifier, a task-context update, the action call, a closure judge, and more. Each of those calls requires the model to emit an exact tool call or JSON shape. Small open models, the ones Cortensor serves (gpt-oss-20b, Gemma 4, Qwen 3.5 9B, gpt-oss-120b), miss that shape often enough that whole turns fail. The failures look like canned replies ("Please restate the current task") or "closure judgment unavailable". We recorded all of these on live traffic.
@@ -82,6 +84,24 @@ Every repair below comes from a failure shape we captured from a real model. The
 | `retry:empty`, `retry:forced_tool_missing`, `max_tokens_escalated` | Empty replies; a forced tool that was skipped; reasoning that ate the whole token budget. |
 
 The gateway repairs only what it can repair unambiguously. Everything else it resamples. The `raw/` arm logs `would_repair` without acting, so the same ledger measures how often each model needs help.
+
+## How a call flows
+
+```mermaid
+flowchart LR
+  A[OpenMinion Agent] -->|chat/completions| G[Andal gateway]
+  G -->|attempt| P1[Portal oss-20b]
+  P1 -. 503 / timeout .-> G
+  G -->|failover or hedge| P2[Portal qwen / gemma4]
+  G --> R{usable?}
+  R -- repairable --> F[repair: JSON, tool name, schema, task_update, forced-tool emulation]
+  R -- not repairable --> G
+  F --> A
+  G --> L[(hash-chained ledger + traces)]
+  L --> D[andal doctor --apply]
+  L --> X[andal replay / report]
+  A -->|dangerous tool| T[TrustGate: 3 validators vote] --> RC[(receipts)]
+```
 
 ## Failover and hedging
 
