@@ -6,6 +6,20 @@
 
 **A reliability layer for OpenMinion agents on open models.** *Andal* is Indonesian for "reliable".
 
+> **In 60 seconds**
+>
+> **Problem.** One OpenMinion turn makes 7–10 LLM calls, and each one needs an exact tool-call shape. Small open models on Cortensor Portal miss that shape often enough to fail whole turns.
+>
+> **Results.** All measured live on Portal, all committed, all re-checkable offline:
+>
+> - **Calls delivered to the agent: 25% → 81%** on oss-20b, with non-overlapping 95% intervals. This used **0 lenient repairs**: Andal re-asked, failed over and decoded, and never rewrote what the model said.
+> - **gemma4:** the first reply was usable in 4 of 11 calls; with Andal, 10 of 11. Replay is byte-identical in CI.
+> - **Trust gate** with 3 Portal validators: **0 of 9 bad refund calls allowed** once generic checks sit in front of the panel. The panel alone let a −40 USD refund through.
+>
+> **Upstream.** [openminion#1287](https://github.com/openminion/openminion/issues/1287) was confirmed by the maintainer. The maintainer's answer on [#1286](https://github.com/openminion/openminion/issues/1286) became `strict` mode.
+>
+> **Try it with no keys:** `andal demo`, recorded below. What did not work is in [WHAT_WE_LEARNED.md](WHAT_WE_LEARNED.md): task-level pass on Portal is still unproven because Portal was saturated.
+
 OpenMinion turns one user turn into 7–10 LLM calls: a freshness classifier, a task-context update, the action call, a closure judge, and more. Each of those calls requires the model to emit an exact tool call or JSON shape. Small open models, the ones Cortensor serves (gpt-oss-20b, Gemma 4, Qwen 3.5 9B, gpt-oss-120b), miss that shape often enough that whole turns fail. The failures look like canned replies ("Please restate the current task") or "closure judgment unavailable". We recorded all of these on live traffic.
 
 Andal has five parts:
