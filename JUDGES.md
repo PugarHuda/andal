@@ -12,18 +12,19 @@ Results that are weak or negative are listed with the rest. They are marked **(l
 
 | Claim | Evidence | Check |
 |---|---|---|
-| A drop-in OpenAI-compatible gateway: repairs, retries, failover, hedging, circuit breaker, quota guard, hash-chained ledger | `src/andal/gateway.py`, 99 tests | `pytest -q` |
+| A drop-in OpenAI-compatible gateway: repairs, retries, failover, hedging, circuit breaker, quota guard, hash-chained ledger | `src/andal/gateway.py`, 104 tests | `pytest -q` |
 | The whole pipeline runs end to end without keys | `andal demo`: 7 steps on committed evidence | `andal demo` |
 | Live on Cortensor Portal, oss-20b: calls delivered to the agent went from **25% to 81%**, with non-overlapping 95% intervals and **0 lenient repairs** | `evidence/portal-oss-20b-t900/`, `evidence/PORTAL_CARD.md` | `andal card evidence/portal-*/ledger.jsonl` |
 | Live on Portal, gemma4: first reply usable **4/11 → 10/11** | `evidence/portal-gemma4/REPLAY.md` | `andal replay evidence/portal-gemma4/traces --strict` |
 | Trust gate (`approval_callback` + 3 Portal validators): **0 of 9** bad refunds allowed with deterministic checks in front; the panel alone allowed a −40 USD refund | `evidence/trust-gate/REPORT.md`, signed receipts | `andal verify-ledger evidence/trust-gate/ledger.jsonl` |
+| Control arm on a frontier model (Claude Haiku 5.5): **16/21 → 19/21**, pass^3 0.43 → 0.86. **No-harm:** no failure caused by a repair, p50 latency +3%. Intervals overlap at N=3 | `evidence/claude-haiku-control-n3/NOTES.md`, `EXPLAIN.md` | `andal explain evidence/claude-haiku-control-n3/claude-haiku__raw.jsonl --ledger evidence/claude-haiku-control-n3/ledger.jsonl` |
 | **(limit)** Task-level pass is not proven on Portal: 0/4 on both arms, because of turn timeouts during saturation. On OpenRouter N=3 the result was 10/20 → 14/21, with overlapping intervals, in a run cut short by a billing fault | `evidence/openrouter-gpt-oss-20b-n3/NOTES.md` | read NOTES.md |
 
 ## Building-block findings (25%)
 
 | Claim | Evidence | Check |
 |---|---|---|
-| **27 findings** about OpenMinion building blocks and Cortensor Portal, each tied to a trace, a ledger or a test | `WHAT_WE_LEARNED.md` | read it |
+| **31 findings** about OpenMinion building blocks and Cortensor Portal, each tied to a trace, a ledger or a test | `WHAT_WE_LEARNED.md` | read it |
 | Upstream bug **openminion#1287** (an invalid `min_scope` crashes the turn after approval) was **confirmed** by the maintainer (`status:maintainer-investigation`) | [issue #1287](https://github.com/openminion/openminion/issues/1287) | `andal lint examples/lint_demo` flags it statically |
 | **openminion#1286** (a null field voids a valid closure verdict): the maintainer classified it as an enhancement and chose fail-closed. Andal adopted that answer as `strict` mode and repair classes, and does not patch the runtime | `WHAT_WE_LEARNED.md` findings 5, 25 and 26 | `andal replay evidence/portal-v2/traces --strict` |
 | Portal error taxonomy: 7 failure kinds and how each is handled | `PORTAL_FEEDBACK.md`, `evidence/PORTAL_CARD.md` | `andal card ...` |
