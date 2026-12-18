@@ -127,14 +127,15 @@ def test_format_check_rejects_unicode_digit_look_alikes():
 def test_cortensor_validate_maps_router_verdicts_and_abstains_on_the_rest(monkeypatch):
     sent = []
     replies = [{"verdict": "INVALID", "reason": "negative amount"}, {"result": {"verdict": "VALID"}},
-               {"verdict": "RETRY"}, ["not", "a", "dict"]]
+               {"verdict": "RETRY"}, ["not", "a", "dict"],
+               {"data": {"verdict": "VALID"}}, {"error": "x", "verdict": "VALID"}]
 
     def fake_post(url, **kw):
         sent.append((url, kw["json"]))
         return httpx.Response(200, json=replies.pop(0), request=httpx.Request("POST", url))
     monkeypatch.setattr(T.httpx, "post", fake_post)
     v = T.CortensorValidator("http://router:5010/", session_id=409, api_key="k", redundancy=3)
-    assert [v.vote("p").verdict for _ in range(4)] == ["deny", "allow", "abstain", "abstain"]
+    assert [v.vote("p").verdict for _ in range(6)] == ["deny", "allow", "abstain", "abstain", "abstain", "abstain"]
     url, body = sent[0]
     assert url == "http://router:5010/api/v2/validate"
     assert body["session_id"] == 409 and body["policy"]["redundancy"] == 3 and body["claim"]["output"] == "p"

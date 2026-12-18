@@ -78,7 +78,7 @@ with Agent(agent_id="andal-gpt-oss-20b", tools=[...]) as agent:
 
 ```bash
 andal demo                                         # one-minute offline tour of all the live evidence below (add --pause to record it)
-pytest -q                                          # 104 tests; failure shapes come from recorded traffic
+pytest -q                                          # 106 tests; failure shapes come from recorded traffic
 andal fuzz                                         # 88 malformed outputs: raw 4 usable -> andal 60/60 repairable, 0 unsafe promotions
 andal replay evidence/portal-v2/traces             # recorded Portal answers re-run offline: raw vs andal, byte-identical check
 andal report evidence/portal-oss-20b-t900          # re-derives every number from committed JSONL
@@ -166,6 +166,10 @@ OpenMinion's maintainers keep the runtime fail-closed ([openminion#1286](https:/
 When the gateway resamples, it says why (**re-ask**): the retry carries one short note, such as "the call to `submit_output` was missing required arguments: verdict", instead of repeating the same request blindly. For the closure judge and other forced calls, `consensus_samples: 3` samples the call three times and delivers the majority (`consensus:2/3`). This is Cortensor's redundant-inference idea applied inside one agent turn. It costs three times the tokens, so it is off by default.
 
 Two guard rails: the `raw/` arm never fails over (it is the baseline), and trust-gate validators send `"andal": {"pin": true}`, so a vote attributed to `portal/qwen` can never be answered by another model through failover. Otherwise two "independent" validators could silently be the same model.
+
+## Chaos: rehearse a bad night
+
+`andal gateway --chaos 0.3` replaces 30% of upstream attempts with faults Portal really produced (router_capacity 503, tool-contract 502, timeout); `--chaos-seed` repeats a run. Point your agent at it and see what survives before the provider has a bad night. Offline numbers in `evidence/CHAOS.md` (`python scripts/chaos_sim.py`): at 30% faults, 282/400 calls reach the agent raw and 387/400 through Andal.
 
 ## Security notes
 

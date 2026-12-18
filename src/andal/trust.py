@@ -96,16 +96,17 @@ _ROUTER_VERDICTS = {"VALID": "allow", "INVALID": "deny"}  # RETRY / NEEDS_SPEC /
 
 
 def _router_verdict(obj) -> str:
-    """Find the verdict in a /validate response: top level, or under result/data/validation."""
-    if not isinstance(obj, dict):
+    """The overall verdict of a /validate response, from a fixed path only: ``verdict`` or ``result.verdict``.
+
+    No deeper search: nested objects may hold per-replica verdicts, and one replica's VALID
+    must never stand in for the network's. An error field, or no string verdict, gives "".
+    """
+    if not isinstance(obj, dict) or obj.get("error"):
         return ""
-    for key in ("verdict", "result", "data", "validation"):
-        v = obj.get(key)
-        if isinstance(v, str) and key == "verdict":
-            return v.strip().upper()
-        if isinstance(v, dict) and (found := _router_verdict(v)):
-            return found
-    return ""
+    v = obj.get("verdict")
+    if v is None and isinstance(obj.get("result"), dict):
+        v = obj["result"].get("verdict")
+    return v.strip().upper() if isinstance(v, str) else ""
 
 
 class CortensorValidator:
