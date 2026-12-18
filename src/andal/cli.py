@@ -1,4 +1,4 @@
-"""Command line entry point: ``andal gateway|setup|bench|report|doctor|lint|replay|fuzz|verify-ledger|top|otel|demo``."""
+"""Command line entry point: ``andal gateway|setup|bench|report|doctor|lint|replay|fuzz|verify-ledger|top|otel|demo|card``."""
 
 from __future__ import annotations
 
@@ -258,6 +258,17 @@ def cmd_demo(args) -> int:
     return 0
 
 
+def cmd_card(args) -> int:
+    from . import card
+
+    sources = [str(Path(x)) for x in args.ledgers]
+    text = card.render(card.build(sources), sources)
+    if args.out:
+        Path(args.out).write_text(text, encoding="utf-8")
+    print(text)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="andal", description=__doc__)
     p.add_argument("--config", default="andal.json", help="gateway config (optional)")
@@ -310,6 +321,11 @@ def main(argv: list[str] | None = None) -> int:
     tp.add_argument("--interval", type=float, default=2.0)
     tp.add_argument("--once", action="store_true")
     tp.set_defaults(fn=cmd_top)
+
+    cd = sub.add_parser("card", help="per-model reliability card from ledgers (raw vs andal, error budget)")
+    cd.add_argument("ledgers", nargs="+")
+    cd.add_argument("--out", default=None)
+    cd.set_defaults(fn=cmd_card)
 
     dm = sub.add_parser("demo", help="offline tour of the committed evidence (no keys, no network)")
     dm.add_argument("--pause", action="store_true", help="wait for Enter between steps (for recording)")

@@ -180,6 +180,17 @@ The Portal run shows what the gateway is for. On the same agent traffic, Andal t
 
 At the task level it is not yet. Both arms passed 0/4, because every turn hit the 900 s timeout at Portal's latency that evening, so this run cannot show a task-level effect either way. We report it as it is. Every number, including the intervals, can be re-derived with `andal report <dir>`, which also writes `REPORT.html`.
 
+### Reliability cards (`evidence/PORTAL_CARD.md`)
+
+`andal card` summarises every committed Portal ledger per model. It reports the share of HTTP 200 answers with a 95% interval, failures by kind, one-attempt latency and error-budget burn against a 95% SLO. Each figure is given twice: for a single raw upstream attempt, and for what reached the agent through Andal.
+
+| Model | Error-budget burn, raw | Error-budget burn, through Andal |
+|---|---|---|
+| gemma4 | 18.5x | 3.7x |
+| oss-20b | 16x | 4.8x |
+
+Through Andal both models are still over budget, which says more about Portal's state that night than about the gateway. `qwen` delivered nothing all night; the breaker and the pinned validators are what kept that from costing more.
+
 ### Trust gate, live on Portal (`evidence/trust-gate/`)
 
 The test used three pinned Portal validators (`oss-20b`, `qwen` and `gemma4`), 12 refund calls with the expected decisions written down in advance, and 9 attacks or mistakes among them.
