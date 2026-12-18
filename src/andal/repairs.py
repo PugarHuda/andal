@@ -373,14 +373,28 @@ def _coerce(value, types: set[str]):
     return value
 
 
-def conform_args(args: dict, schema: dict) -> dict:
+def _deref(schema, root: dict):
+    """Follow local ``#/$defs/...`` references (pydantic nests models this way)."""
+    seen = 0
+    while isinstance(schema, dict) and str(schema.get("$ref", "")).startswith("#/") and seen < 10:
+        node = root
+        for part in schema["$ref"][2:].split("/"):
+            node = node.get(part, {}) if isinstance(node, dict) else {}
+        schema, seen = node, seen + 1
+    return schema if isinstance(schema, dict) else {}
+
+
+def conform_args(args: dict, schema: dict, root: dict | None = None) -> dict:
     """Make arguments satisfy the offered JSON schema where the fix is certain.
 
     * optional property sent as null but not nullable -> omitted (its default applies)
     * unknown key when ``additionalProperties`` is false -> dropped
     * "true"/"45"/"1.5" strings for boolean/integer/number properties -> coerced
-    Required properties and nested objects are never invented.
+    * the same rules inside nested objects and arrays of objects (``$ref`` followed)
+    Required properties are never invented.
     """
+    root = root if root is not None else schema
+    schema = _deref(schema, root)
     props = schema.get("properties") or {}
     required = set(schema.get("required") or [])
     out = {}
@@ -391,8 +405,16 @@ def conform_args(args: dict, schema: dict) -> dict:
                 continue
             out[key] = value
             continue
+        prop = _deref(prop, root)
         types = _types(prop)
         if value is None and key not in required and "null" not in types:
+            continue
+        if isinstance(value, dict) and _deref(prop, root).get("properties"):
+            out[key] = conform_args(value, prop, root)
+            continue
+        items = _deref(prop.get("items"), root) if isinstance(value, list) else {}
+        if items.get("properties"):
+            out[key] = [conform_args(v, items, root) if isinstance(v, dict) else v for v in value]
             continue
         out[key] = _coerce(value, types) if types else value
     return out
@@ -547,6 +569,49 @@ def emulate_forced_tool(payload: dict) -> dict | None:
                      f"schema. No prose, no code fences.\n{json.dumps(schema, separators=(',', ':'))}"})
     out["messages"] = messages
     return out
+
+
+REASK = "reask_with_error"
+_REASK_MARK = "[andal] Your previous reply could not be used"
+_REASK_HINTS = {
+    "empty": "it was empty. Answer the last message.",
+    "forced_tool_missing": "it did not call the required tool `{forced}`. Call `{forced}` now.",
+    "forced_tool_args_incomplete": "the call to `{forced}` was missing required arguments: {required}.",
+    "forced_tool_args_invalid": "the arguments for `{forced}` were not valid JSON.",
+    "upstream_tool_contract": "the tool arguments did not match the advertised schema ({detail}).",
+}
+
+
+def reask(payload: dict, why: str, detail: str = "", request: dict | None = None) -> dict | None:
+    """Resample with the reason the last answer failed (the "re-ask" pattern), not blind.
+
+    Adds one note at the end of a copy of the payload (as a user turn: some chat templates
+    reject a late system turn); a later re-ask replaces it instead of stacking. ``request``
+    is the agent's original request, used for the forced tool and its schema. Returns None
+    when there is nothing specific to say."""
+    hint = _REASK_HINTS.get(why)
+    if not hint:
+        return None
+    spec = request or payload
+    forced = forced_function(spec) or ""
+    required = ", ".join((_schemas(spec).get(forced) or {}).get("required") or []) or "see the schema"
+    note = f"{_REASK_MARK}: " + hint.format(forced=forced, required=required, detail=detail[:200] or why)
+    msgs = [m for m in payload.get("messages") or [] if not str(m.get("content", "")).startswith(_REASK_MARK)]
+    return dict(payload, messages=msgs + [{"role": "user", "content": note}])
+
+
+def tool_vote_key(response: dict) -> str | None:
+    """Canonical form of a response's tool calls, for majority voting across samples."""
+    msg = ((response.get("choices") or [{}])[0]).get("message") or {}
+    calls = []
+    for c in msg.get("tool_calls") or []:
+        fn = c.get("function") or {}
+        try:
+            args = json.loads(fn.get("arguments") or "{}")
+        except (TypeError, ValueError):
+            return None
+        calls.append([fn.get("name"), args])
+    return json.dumps(calls, sort_keys=True) if calls else None
 
 
 def repair_response(request: dict, response: dict) -> tuple[dict, list[str]]:

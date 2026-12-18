@@ -1,4 +1,4 @@
-"""Command line entry point: ``andal gateway|setup|bench|report|doctor|lint|replay|fuzz|verify-ledger``."""
+"""Command line entry point: ``andal gateway|setup|bench|report|doctor|lint|replay|fuzz|verify-ledger|top|otel``."""
 
 from __future__ import annotations
 
@@ -108,6 +108,8 @@ def cmd_fuzz(args) -> int:
 
     rows = fuzz.run_fuzz()
     text = fuzz.render(rows)
+    if args.corpus:
+        text += "\n" + fuzz.render_corpus(fuzz.field_corpus(args.corpus))
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(text, encoding="utf-8")
@@ -123,7 +125,45 @@ def cmd_verify_ledger(args) -> int:
     for p in problems:
         print("  " + p)
     print("chain OK" if not problems else f"{len(problems)} problem(s)")
+    head = G._last_ledger_hash(Path(args.ledger))
+    print(f"head {head or '-'}")
+    if args.anchor and head and not problems:
+        # publishing the head hash (e.g. in a git commit) fixes the whole chain behind it in time:
+        # any later edit to an earlier line changes every hash after it, and no longer reaches this head
+        import time
+        line = f"| {time.strftime('%Y-%m-%d %H:%M')} | `{args.ledger}` | {chained} | `{head}` |\n"
+        anchor = Path(args.anchor)
+        if not anchor.exists():
+            anchor.write_text("# Ledger anchors\n\nHead hash of each committed ledger at the time it was "
+                              "committed. Recompute with `andal verify-ledger <ledger>`.\n\n"
+                              "| when | ledger | chained lines | head hash |\n|---|---|---|---|\n", encoding="utf-8")
+        with anchor.open("a", encoding="utf-8") as fh:
+            fh.write(line)
+        print(f"anchored in {anchor}")
     return 1 if problems else 0
+
+
+def cmd_top(args) -> int:
+    from . import observe
+
+    try:
+        observe.top(args.ledger, args.interval, args.once)
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+def cmd_otel(args) -> int:
+    import json
+
+    from . import observe
+
+    doc = observe.otel(observe._lines(args.ledger))
+    Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+    Path(args.out).write_text(json.dumps(doc), encoding="utf-8")
+    n = len(doc["resourceSpans"][0]["scopeSpans"][0]["spans"])
+    print(f"{args.out}: {n} spans (OTLP/JSON, gen_ai semantic conventions)")
+    return 0
 
 
 def cmd_lint(args) -> int:
@@ -179,11 +219,24 @@ def main(argv: list[str] | None = None) -> int:
 
     fz = sub.add_parser("fuzz", help="deterministic contract fuzz of the repair layer (offline)")
     fz.add_argument("--out", default="evidence/fuzz/REPORT.md")
+    fz.add_argument("--corpus", nargs="*", default=None, help="trace dirs: also replay every real recorded answer")
     fz.set_defaults(fn=cmd_fuzz)
 
     vl = sub.add_parser("verify-ledger", help="check the ledger's hash chain")
     vl.add_argument("ledger", nargs="?", default="runs/ledger.jsonl")
+    vl.add_argument("--anchor", default=None, help="append the head hash to this markdown file")
     vl.set_defaults(fn=cmd_verify_ledger)
+
+    tp = sub.add_parser("top", help="live per-model view of the ledger")
+    tp.add_argument("ledger", nargs="?", default="runs/ledger.jsonl")
+    tp.add_argument("--interval", type=float, default=2.0)
+    tp.add_argument("--once", action="store_true")
+    tp.set_defaults(fn=cmd_top)
+
+    ot = sub.add_parser("otel", help="export the ledger as OpenTelemetry spans (OTLP/JSON)")
+    ot.add_argument("ledger", nargs="?", default="runs/ledger.jsonl")
+    ot.add_argument("--out", default="runs/otel.json")
+    ot.set_defaults(fn=cmd_otel)
 
     li = sub.add_parser("lint", help="static checks for OpenMinion agent projects")
     li.add_argument("path", nargs="?", default=".")

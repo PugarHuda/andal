@@ -65,6 +65,7 @@ def diagnose(lines: list[dict]) -> dict:
             # an unreliable upstream: start a backup request at its median latency
             profile["hedge_after_seconds"] = max(5, round(latencies[n // 2] / 1000))
         out[alias] = {
+            "hedge_estimate": hedge_estimate(rows, profile.get("hedge_after_seconds") or (latencies[n // 2] / 1000 if n else 0)),
             "calls": n,
             "calls_needing_repair": needs,
             "repair_rate": round(needs / n, 3) if n else 0,
@@ -79,6 +80,25 @@ def diagnose(lines: list[dict]) -> dict:
     return out
 
 
+def hedge_estimate(rows: list[dict], after_s: float) -> dict:
+    """What hedging at ``after_s`` could have saved, from recorded attempts (an upper bound).
+
+    A call whose first upstream attempt failed after more than ``after_s`` would, with a
+    hedge, have had a backup in flight from ``after_s`` on. The saving counted is the time
+    the failing attempt ran past that point; the backup's own latency is not subtracted,
+    which is why this is an upper bound, not a promise."""
+    hit, saved = 0, 0.0
+    for r in rows:
+        trail = r.get("trail") or []
+        if not trail or r["alias"].startswith("raw/"):
+            continue
+        _alias, status, ms = trail[0]
+        if status != 200 and ms / 1000 > after_s:
+            hit += 1
+            saved += ms / 1000 - after_s
+    return {"after_seconds": round(after_s, 1), "calls_affected": hit, "seconds_saved_upper_bound": round(saved)}
+
+
 def render(diag: dict) -> str:
     lines = ["# Andal Doctor", ""]
     for alias, d in diag.items():
@@ -87,6 +107,11 @@ def render(diag: dict) -> str:
                   f"({100 * d['repair_rate']:.0f}%), p50 {d['p50_latency_ms']} ms, HTTP errors {d['http_errors'] or 'none'}.", ""]
         lines += [f"- `{k}` x{v}" for k, v in d["defects"].items()] or ["- no defects seen"]
         lines += [""] + [f"> {a}" for a in d["advice"]]
+        h = d.get("hedge_estimate") or {}
+        if h.get("calls_affected"):
+            lines += ["", f"Hedging after {h['after_seconds']} s would have started a backup on "
+                      f"{h['calls_affected']} call(s) whose first attempt failed late: up to "
+                      f"{h['seconds_saved_upper_bound']} s of waiting saved (upper bound)."]
         lines += ["", "Suggested gateway profile: `" + json.dumps(d["profile"]) + "`", ""]
     return "\n".join(lines)
 

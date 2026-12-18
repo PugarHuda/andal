@@ -61,9 +61,12 @@ def test_raw_arm_does_not_retry_but_records_what_it_would_do(tmp_path):
 
 
 def test_retries_empty_message_then_succeeds(tmp_path):
-    gw, _ = make([ok(content=None), ok(tool_calls=SUBMIT, finish="tool_calls")], tmp_path)
+    gw, seen = make([ok(content=None), ok(tool_calls=SUBMIT, finish="tool_calls")], tmp_path)
     out, _ = gw.complete(request())
-    assert out.repairs == ["retry:empty"] and out.attempts == 2
+    assert out.repairs == ["retry:empty", "reask_with_error"] and out.attempts == 2
+    # the resample says why the first answer failed (re-ask), instead of a blind retry
+    assert seen[1]["messages"][-1]["content"].startswith("[andal] Your previous reply could not be used")
+    assert len(seen[1]["messages"]) == 2
 
 
 def test_escalates_max_tokens_on_empty_truncation(tmp_path):
@@ -242,3 +245,55 @@ def test_pinned_request_never_fails_over_and_option_is_not_forwarded(tmp_path):
     gw, seen = _portal({"oss-20b": [httpx.Response(503, text="busy")] * 4, "qwen": [ok("x")]}, tmp_path)
     out, _ = gw.complete(dict(PLAIN, andal={"pin": True}))
     assert set(seen) == {"oss-20b"} and out.status == 503
+
+
+def test_breaker_moves_a_failing_model_to_the_back(tmp_path):
+    busy = lambda: httpx.Response(503, text='{"error":{"code":"router_capacity_full"}}')
+    gw, seen = _portal({"oss-20b": [busy(), busy()], "qwen": [ok("a"), ok("b")]}, tmp_path)
+    gw.complete(dict(PLAIN))  # oss-20b fails, qwen serves
+    gw.complete(dict(PLAIN, model="portal/qwen"))  # unrelated
+    assert not gw.cooling("portal/oss-20b")  # one failure is not an outage
+    gw._breaker("portal/oss-20b", 503, "busy")  # second failure in a row: breaker opens
+    assert gw.cooling("portal/oss-20b")
+    seen.clear()
+    gw2_script = {"oss-20b": [], "qwen": [ok("c")]}
+    gw.client = httpx.Client(transport=httpx.MockTransport(
+        lambda r: (seen.append(json.loads(r.content)["model"]), gw2_script[seen[-1]].pop(0))[1]))
+    out, _ = gw.complete(dict(PLAIN))
+    assert seen == ["qwen"] and out.repairs == ["cooldown_skip:portal/oss-20b"] and out.status == 200
+
+
+def test_quota_guard_refuses_locally_when_the_window_is_spent(tmp_path):
+    gw, seen = _portal({"oss-20b": [ok("x")]}, tmp_path)
+    gw._usage["https://api.cortensor.app/v1"].append((G.time.time(), 190000))
+    out, _ = gw.complete(dict(PLAIN))
+    assert out.status == 429 and G.QUOTA_GUARD in out.error and seen == []
+
+
+def test_quota_usage_survives_a_restart_via_the_ledger(tmp_path):
+    gw, _ = _portal({"oss-20b": [httpx.Response(200, json={"choices": [{"message": {"content": "x"}}],
+                                                           "usage": {"prompt_tokens": 900, "completion_tokens": 100}})]},
+                    tmp_path)
+    out, route = gw.complete(dict(PLAIN))
+    gw.record(dict(PLAIN), out, route, G.time.monotonic())
+    again, _ = _portal({}, tmp_path)
+    assert again.quota_left("https://api.cortensor.app/v1") == 190000 - 1000
+
+
+def test_consensus_delivers_the_majority_forced_call(tmp_path):
+    vote = lambda v: ok(tool_calls=[{"id": "c", "type": "function",
+                                     "function": {"name": "submit_output", "arguments": json.dumps({"v": v})}}],
+                        finish="tool_calls")
+    gw, seen = make([vote("close"), vote("continue"), vote("continue")], tmp_path, consensus_samples=3)
+    out, _ = gw.complete(request())
+    args = json.loads(out.body["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"])
+    assert args == {"v": "continue"} and out.repairs == ["consensus:2/3"] and len(seen) == 3
+
+
+def test_tool_contract_without_forced_tool_reasks_with_portal_message(tmp_path):
+    violation = httpx.Response(502, json={"error": {"message": "Model tool arguments do not match the advertised schema.",
+                                                    "code": "model_tool_contract_violation"}})
+    req = dict(PLAIN, tools=TOOLS)  # tools offered, none forced: nothing to emulate
+    gw, seen = _portal({"oss-20b": [violation, ok("fine")]}, tmp_path)
+    out, _ = gw.complete(req)
+    assert out.status == 200 and "reask_with_error" in out.repairs

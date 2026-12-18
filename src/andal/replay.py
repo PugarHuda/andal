@@ -59,6 +59,7 @@ def replay_trace(trace: dict, ledger_path: str) -> dict | None:
     gw = Gateway(config, transport=httpx.MockTransport(handler))
     hedged = any(t.get("hedge") == "backup" for t in trail)
     gw.replay_hedges = [t["alias"] for t in trail if t.get("won")] if hedged else []
+    gw.replay_cooled = {r.split(":", 1)[1] for r in trace["ledger"].get("repairs", []) if r.startswith("cooldown_skip:")}
     out, _ = gw.complete(trace["request"])
     first = next(t for t in trail if t.get("hedge") != "backup")  # the primary's first reply
     return {

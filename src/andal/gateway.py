@@ -21,6 +21,7 @@ import os
 import threading
 import time
 import uuid
+from collections import deque
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -32,7 +33,8 @@ from . import repairs as R
 
 MAX_TOKENS_ESCALATED = "max_tokens_escalated"
 MAX_BODY_BYTES = 32 * 1024 * 1024  # an agent turn with long history; anything bigger is refused
-PROFILE_KEYS = ("max_retries", "max_tokens_floor", "max_tokens_ceiling", "hedge_after_seconds")
+PROFILE_KEYS = ("max_retries", "max_tokens_floor", "max_tokens_ceiling", "hedge_after_seconds", "consensus_samples")
+QUOTA_GUARD = "andal_quota_guard"
 TRANSIENT_STATUS = {408, 409, 425, 429, 500, 502, 503, 504, 520, 522, 524}
 # Upstreams that validate tool calls server-side (Groq behind OpenRouter, for
 # example) reject a sampled call with HTTP 400. Resampling usually succeeds.
@@ -68,11 +70,21 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # take whichever usable answer arrives first ("The Tail at Scale"). 0 = off.
     "hedge_after_seconds": 0,
     "retry_sleep": True,
+    # circuit breaker: after this many upstream failures in a row (network, 5xx, 429) a model
+    # is moved to the back of every fallback chain for cooldown_seconds. 0 = off.
+    "breaker_failures": 2,
+    "cooldown_seconds": 60,
+    # forced tool calls (classifier, closure judge): sample this many times and deliver the
+    # majority call. Costs N times the tokens, so off by default. 0/1 = off.
+    "consensus_samples": 0,
     "upstreams": {
         "openrouter": {"base_url": "https://openrouter.ai/api/v1", "api_key_env": "OPENROUTER_API_KEY"},
         "hf": {"base_url": "https://router.huggingface.co/v1", "api_key_env": "HF_TOKEN",
                "api_key_file": "~/.cache/huggingface/token"},  # written by `hf auth login`
-        "portal": {"base_url": "https://api.cortensor.app/v1", "api_key_env": "CORTENSOR_API_KEY"},
+        # quota guard: the free plan allows 200k tokens per rolling 2 h, failed calls included.
+        # The gateway refuses locally before the account is exhausted mid-run.
+        "portal": {"base_url": "https://api.cortensor.app/v1", "api_key_env": "CORTENSOR_API_KEY",
+                   "quota_tokens": 190000, "quota_window_seconds": 7200},
         # control arm: a frontier model on the same tasks (not a Cortensor model)
         "claude": {"kind": "anthropic", "base_url": "", "api_key_env": "ANTHROPIC_API_KEY"},
     },
@@ -143,6 +155,67 @@ class Gateway:
         self.ledger_path = ledger
         self._last_hash = _last_ledger_hash(ledger)
         self.replay_hedges: list[str] | None = None  # set by replay: recorded hedge winners
+        self.replay_cooled: set[str] | None = None  # set by replay: models the breaker had skipped
+        self._fails: dict[str, int] = {}
+        self._cool_until: dict[str, float] = {}
+        self._quota = {u["base_url"].rstrip("/"): (u["quota_tokens"], u.get("quota_window_seconds", 7200))
+                       for u in config["upstreams"].values() if u.get("quota_tokens")}
+        self._usage: dict[str, deque] = {base: deque() for base in self._quota}
+        self._seed_usage(ledger)
+
+    # ---- circuit breaker and quota ------------------------------------
+    def cooling(self, alias: str) -> bool:
+        if self.replay_cooled is not None:
+            return alias in self.replay_cooled
+        return self._cool_until.get(alias, 0) > time.monotonic()
+
+    def _breaker(self, alias: str, status: int, text: str) -> None:
+        limit = self.config.get("breaker_failures", 0)
+        if not limit or self.replay_cooled is not None:
+            return
+        reason = retry_reason(status, None, text) if status != 200 else ""
+        with self._lock:
+            if status == 200 or reason in ("", "upstream_tool_contract", "upstream_tool_validation_400"):
+                self._fails[alias] = 0  # the model answered; content problems are not outages
+                return
+            self._fails[alias] = self._fails.get(alias, 0) + 1
+            if self._fails[alias] >= limit:
+                self._cool_until[alias] = time.monotonic() + self.config.get("cooldown_seconds", 60)
+
+    def _seed_usage(self, ledger: Path) -> None:
+        """Count tokens already spent in the window, so a restarted gateway still knows."""
+        if not self._quota or not ledger.exists():
+            return
+        now = time.time()
+        for raw in ledger.read_text(encoding="utf-8").splitlines():
+            try:
+                line = json.loads(raw)
+            except ValueError:
+                continue
+            base = line.get("upstream")
+            if base in self._quota and now - line.get("t", 0) < self._quota[base][1]:
+                tokens = (line.get("prompt_tokens") or 0) + (line.get("completion_tokens") or 0)
+                self._usage[base].append((line["t"], tokens))
+
+    def _spend(self, base: str, payload: dict, body) -> None:
+        if base not in self._usage:
+            return
+        usage = (body or {}).get("usage") or {} if isinstance(body, dict) else {}
+        tokens = usage.get("total_tokens") or (usage.get("prompt_tokens") or 0) + (usage.get("completion_tokens") or 0)
+        if not tokens:  # failed calls still count on Portal: estimate the prompt (~4 chars/token)
+            tokens = len(json.dumps(payload.get("messages") or [])) // 4
+        with self._lock:
+            self._usage[base].append((time.time(), tokens))
+
+    def quota_left(self, base: str) -> int | None:
+        if base not in self._quota:
+            return None
+        limit, window = self._quota[base]
+        with self._lock:
+            q = self._usage[base]
+            while q and time.time() - q[0][0] >= window:
+                q.popleft()
+            return limit - sum(t for _, t in q)
 
     # ---- routing -------------------------------------------------------
     def resolve(self, alias: str) -> Route:
@@ -186,6 +259,8 @@ class Gateway:
     def _attempt(self, route: Route, payload: dict, out: Outcome, hedge: str = "") -> tuple[int, dict | None, str]:
         started = time.monotonic()
         status, body, text = self._post(route, dict(payload, model=route.model))
+        self._breaker(route.alias, status, text)
+        self._spend(route.base_url, payload, body)
         entry = {"alias": route.alias, "upstream": route.base_url, "model": route.model, "status": status,
                  "ms": round((time.monotonic() - started) * 1000), "body": body, "text": text[:4000]}
         if hedge:
@@ -255,7 +330,16 @@ class Gateway:
         if not route.raw and cfg["max_tokens_floor"] and payload.get("max_tokens"):
             payload["max_tokens"] = max(payload["max_tokens"], cfg["max_tokens_floor"])
         cands = [route] if opts.get("pin") else self.candidates(route)  # pinned: this model or nothing
-        current = route
+        if len(cands) > 1 and self.cooling(route.alias):
+            # breaker open: models that just failed go to the back (still tried if all else fails)
+            cands = sorted(cands, key=lambda c: self.cooling(c.alias))
+            out.repairs.append(f"cooldown_skip:{route.alias}")
+        left = self.quota_left(route.base_url)
+        if left is not None and left <= 0:
+            out.status, out.error = 429, f"{QUOTA_GUARD}: upstream token quota for this window is used up"
+            out.text = json.dumps({"error": {"message": out.error, "code": QUOTA_GUARD}})
+            return out, route
+        current = cands[0]
         retries_left = 0 if route.raw else cfg["max_retries"] + len(cands) - 1
         hedge_after = cfg.get("hedge_after_seconds") or 0
         hedge = len(cands) > 1 and (hedge_after or self.replay_hedges is not None)
@@ -280,6 +364,11 @@ class Gateway:
                         if emulated is not None:
                             payload = emulated
                             out.repairs.append(R.FORCED_EMULATED)
+                        else:
+                            again = R.reask(payload, "upstream_tool_contract", _error_message(body, text), request)
+                            if again is not None:
+                                payload = again
+                                out.repairs.append(R.REASK)
                     elif len(cands) > 1:  # the upstream itself failed: move to the next model
                         current = cands[(cands.index(current) + 1) % len(cands)]
                         out.repairs.append(f"failover:{current.alias}")
@@ -311,8 +400,33 @@ class Gateway:
             if not ok and retries_left > 0:
                 retries_left -= 1
                 out.repairs.append(f"retry:{why}")
+                again = R.reask(payload, why, "", request)
+                if again is not None:
+                    payload = again
+                    out.repairs.append(R.REASK)
                 continue
+            if ok and (cfg.get("consensus_samples") or 0) > 1 and R.forced_function(request):
+                self._consensus(request, payload, current, out, int(cfg["consensus_samples"]))
             return out, route
+
+    def _consensus(self, request: dict, payload: dict, route: Route, out: Outcome, n: int) -> None:
+        """Sample the forced call n times in total; deliver the call most samples agree on."""
+        votes: dict[str, list] = {}
+        first = R.tool_vote_key(out.body)
+        if first:
+            votes[first] = [1, out.body]
+        for _ in range(n - 1):
+            status, body, _text = self._attempt(route, payload, out)
+            if status != 200 or not isinstance(body, dict) or not body.get("choices"):
+                continue
+            fixed, _ = R.repair_response(request, body)
+            key = R.tool_vote_key(fixed) if R.is_usable(request, fixed)[0] else None
+            if key:
+                votes.setdefault(key, [0, fixed])[0] += 1
+        if votes:
+            top = max(votes.values(), key=lambda v: v[0])  # ties keep the earliest (dicts are ordered)
+            out.body = top[1]
+            out.repairs.append(f"consensus:{top[0]}/{sum(v[0] for v in votes.values())}")
 
     # ---- ledger --------------------------------------------------------
     def record(self, request: dict, out: Outcome, route: Route, started: float) -> None:
@@ -361,6 +475,11 @@ class Gateway:
             trace = {"ledger": line, "request": request, "response": out.body, "raw_text": out.text[:4000],
                      "trail": out.trail, "gateway": replay_config(self.config)}
             (Path(trace_dir) / f"{line['id']}.json").write_text(json.dumps(trace, indent=1), encoding="utf-8")
+
+
+def _error_message(body, text: str) -> str:
+    err = (body or {}).get("error") if isinstance(body, dict) else None
+    return str((err or {}).get("message") or text)[:200] if isinstance(err, dict) or text else ""
 
 
 def _sha(obj: Any) -> str | None:
@@ -419,7 +538,8 @@ def verify_ledger(path: str | Path) -> tuple[int, int, list[str]]:
 
 def replay_config(config: dict) -> dict:
     """The parts of the config a replay needs. No keys, no paths."""
-    keep = ("max_retries", "max_tokens_floor", "max_tokens_ceiling", "hedge_after_seconds", "timeout_seconds")
+    keep = ("max_retries", "max_tokens_floor", "max_tokens_ceiling", "hedge_after_seconds", "timeout_seconds",
+            "consensus_samples")
     return {**{k: config.get(k) for k in keep},
             "upstreams": {n: {"base_url": u.get("base_url", ""), "kind": u.get("kind", "openai")}
                           for n, u in config["upstreams"].items()},

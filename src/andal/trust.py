@@ -101,6 +101,9 @@ class Decision:
     path: str  # quorum_allow | quorum_deny | escalated_allow | escalated_deny | error_deny
     votes: list = field(default_factory=list)
     task: str = ""
+    # share of counted votes on the majority side: 1.0 unanimous, 0.5 a split panel. A low value on
+    # an allowed call is a risk signal worth reviewing even though the quorum was met.
+    agreement: float = 0.0
     ts: float = 0.0
     prev: str = ""
     hash: str = ""
@@ -122,6 +125,13 @@ def decide(votes: list[Vote], quorum: float, min_votes: int) -> str:
     if deny >= quorum:
         return "quorum_deny"
     return "split"
+
+
+def agreement(votes: list[Vote]) -> float:
+    counted = [v.verdict for v in votes if v.verdict in ("allow", "deny")]
+    if not counted:
+        return 0.0
+    return round(max(counted.count("allow"), counted.count("deny")) / len(counted), 3)
 
 
 class TrustGate:
@@ -171,7 +181,7 @@ class TrustGate:
         else:
             allowed = path == "quorum_allow"
         self._record(Decision(approval_id, tool_name, canonical_sha256(args), "allow" if allowed else "deny",
-                              path, [asdict(v) for v in votes], self.task))
+                              path, [asdict(v) for v in votes], self.task, agreement(votes)))
         return allowed
 
     def _record(self, d: Decision) -> None:

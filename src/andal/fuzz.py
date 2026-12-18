@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import copy
 import json
+from pathlib import Path
 
 import jsonschema  # dependency of openminion
 from openminion.modules.brain.schemas.task_context import TaskContextUpdate
@@ -319,6 +320,63 @@ def render(rows: list[dict]) -> str:
     out += [f"- `{r['seed']}` x `{r['mutation']}`: {r['violation']} (raw: {r['raw_why'] or 'ok'}; "
             f"after Andal: {r['andal_why'] or 'ok'}; repairs: {', '.join(r['repairs_applied']) or 'none'})"
             for r in bad] or ["None."]
+    return "\n".join(out) + "\n"
+
+
+def field_corpus(trace_dirs: list[str | Path]) -> list[dict]:
+    """Every HTTP 200 upstream answer recorded in traces, as a real-world fuzz corpus.
+
+    Synthetic mutations carry our own bias; this is what models actually sent. For each
+    recorded answer: was it usable as-is, and is it usable after the repair layer?"""
+    rows, seen = [], set()
+    for d in trace_dirs:
+        for f in sorted(Path(d).glob("*.json")):
+            try:
+                trace = json.loads(f.read_text(encoding="utf-8"))
+            except ValueError:
+                continue
+            request = trace.get("request") or {}
+            if trace.get("ledger", {}).get("arm") == "raw":
+                answers = [(trace["ledger"]["status"], _maybe_json(trace.get("raw_text")))]
+            else:
+                answers = [(t["status"], t.get("body")) for t in trace.get("trail") or []]
+            for status, body in answers:
+                if status != 200 or not isinstance(body, dict) or not body.get("choices"):
+                    continue
+                key = json.dumps([request.get("messages", [])[-1:], body.get("choices")], sort_keys=True, default=str)
+                if key in seen:
+                    continue
+                seen.add(key)
+                raw_ok, why = R.is_usable(request, body)
+                fixed, applied = R.repair_response(request, body)
+                ok, after = R.is_usable(request, fixed)
+                rows.append({"trace": f.stem, "model": trace["ledger"].get("alias"), "raw_usable": raw_ok,
+                             "raw_why": why, "andal_usable": ok, "andal_why": after, "repairs": applied})
+    return rows
+
+
+def _maybe_json(text):
+    try:
+        return json.loads(text or "")
+    except ValueError:
+        return None
+
+
+def render_corpus(rows: list[dict]) -> str:
+    n = len(rows)
+    raw, an = sum(r["raw_usable"] for r in rows), sum(r["andal_usable"] for r in rows)
+    out = ["## Field corpus: real upstream answers", "",
+           f"Every distinct HTTP 200 answer recorded in traces ({n}), replayed through the repair layer "
+           "(no network). These are not mutations we wrote; they are what the models sent.", "",
+           f"- usable as sent: {raw}/{n}", f"- usable after Andal: {an}/{n}", ""]
+    fixed = [r for r in rows if r["andal_usable"] and not r["raw_usable"]]
+    if fixed:
+        out += ["| trace | model | problem as sent | repairs |", "|---|---|---|---|"]
+        out += [f"| {r['trace']} | {r['model']} | {r['raw_why']} | {', '.join(r['repairs'])} |" for r in fixed]
+    left = [r for r in rows if not r["andal_usable"]]
+    if left:
+        out += ["", "Still not usable after repair (the gateway resamples these):", ""]
+        out += [f"- {r['trace']} ({r['model']}): {r['andal_why']}" for r in left]
     return "\n".join(out) + "\n"
 
 

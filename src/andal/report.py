@@ -7,7 +7,9 @@ reviewer can rerun this offline on the committed evidence.
 
 from __future__ import annotations
 
+import html
 import json
+import math
 import statistics
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -21,6 +23,21 @@ def _jsonl(path: Path) -> list[dict]:
 
 def pct(a: int, b: int) -> str:
     return f"{100 * a / b:.0f}%" if b else "-"
+
+
+def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
+    """95% Wilson score interval for k successes in n trials (honest at small n, unlike k/n +- 2se)."""
+    if not n:
+        return 0.0, 1.0
+    p = k / n
+    mid = (p + z * z / (2 * n)) / (1 + z * z / n)
+    half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + z * z / n)
+    return round(max(0.0, mid - half), 3), round(min(1.0, mid + half), 3)
+
+
+def ci(k: int, n: int) -> str:
+    lo, hi = wilson(k, n)
+    return f"[{lo:.0%}–{hi:.0%}]"
 
 
 def summarize(bench_dir: Path, ledger_path: Path) -> dict:
@@ -65,6 +82,8 @@ def summarize(bench_dir: Path, ledger_path: Path) -> dict:
         out[f"{alias}|{arm}"] = {
             "alias": alias, "arm": arm, "runs": c["runs"], "passed": c["pass"],
             "pass_rate": c["pass"] / c["runs"] if c["runs"] else 0,
+            "pass_ci95": wilson(c["pass"], c["runs"]),
+            "delivered_ci95": wilson(c["delivered"], c["llm_calls"]),
             "outcomes": dict(c["outcomes"]),
             "p50_s": statistics.median(secs) if secs else None,
             "p95_s": secs[min(len(secs) - 1, int(0.95 * len(secs)))] if secs else None,
@@ -97,12 +116,16 @@ def render(summary: dict, meta: dict) -> str:
         if not (raw and an):
             continue
         d = 100 * (an["pass_rate"] - raw["pass_rate"])
-        lines.append(f"| {a} | {raw['passed']}/{raw['runs']} ({pct(raw['passed'], raw['runs'])}) | "
-                     f"{an['passed']}/{an['runs']} ({pct(an['passed'], an['runs'])}) | {d:+.0f} pts | "
+        lines.append(f"| {a} | {raw['passed']}/{raw['runs']} ({pct(raw['passed'], raw['runs'])}) {ci(raw['passed'], raw['runs'])} | "
+                     f"{an['passed']}/{an['runs']} ({pct(an['passed'], an['runs'])}) {ci(an['passed'], an['runs'])} | {d:+.0f} pts | "
                      f"{raw['p50_s']} | {an['p50_s']} | {raw['llm_calls_per_run']} / {an['llm_calls_per_run']} | "
-                     f"{raw['delivered_200']}/{raw['llm_calls']} ({pct(raw['delivered_200'], raw['llm_calls'])}) -> "
-                     f"{an['delivered_200']}/{an['llm_calls']} ({pct(an['delivered_200'], an['llm_calls'])}) |")
-    lines += ["", "## Pass rate by task (raw -> andal)", "", "| Task | " + " | ".join(aliases) + " |",
+                     f"{raw['delivered_200']}/{raw['llm_calls']} ({pct(raw['delivered_200'], raw['llm_calls'])}) "
+                     f"{ci(raw['delivered_200'], raw['llm_calls'])} -> "
+                     f"{an['delivered_200']}/{an['llm_calls']} ({pct(an['delivered_200'], an['llm_calls'])}) "
+                     f"{ci(an['delivered_200'], an['llm_calls'])} |")
+    lines += ["", "Brackets: 95% Wilson interval. Where the raw and andal intervals overlap, this run alone "
+              "does not show a difference; more runs are needed.",
+              "", "## Pass rate by task (raw -> andal)", "", "| Task | " + " | ".join(aliases) + " |",
               "|---|" + "---|" * len(aliases)]
     for t in tasks:
         row = [t]
@@ -131,6 +154,36 @@ def render(summary: dict, meta: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+def render_html(summary: dict, title: str) -> str:
+    """One self-contained page: raw vs andal bars with 95% intervals. No JS, no dependencies."""
+    def bar(k: int, n: int, cls: str) -> str:
+        lo, hi = wilson(k, n)
+        rate = k / n if n else 0
+        return (f'<div class="track"><div class="ci" style="left:{lo:.1%};width:{hi - lo:.1%}"></div>'
+                f'<div class="bar {cls}" style="width:{rate:.1%}"></div></div><span>{k}/{n} ({rate:.0%})</span>')
+    rows = []
+    for a in sorted({v["alias"] for v in summary.values()}):
+        raw, an = summary.get(f"{a}|raw"), summary.get(f"{a}|andal")
+        if not (raw and an):
+            continue
+        for label, kr, nr, ka, na in (("tasks passed", raw["passed"], raw["runs"], an["passed"], an["runs"]),
+                                      ("calls delivered (HTTP 200)", raw["delivered_200"], raw["llm_calls"],
+                                       an["delivered_200"], an["llm_calls"])):
+            rows.append(f"<tr><th>{html.escape(a)}<small>{label}</small></th>"
+                        f"<td>raw {bar(kr, nr, 'raw')}</td><td>andal {bar(ka, na, 'andal')}</td></tr>")
+    return f"""<!DOCTYPE html><html lang="en"><meta charset="utf-8"><title>{html.escape(title)}</title>
+<style>body{{font:15px/1.4 system-ui,sans-serif;max-width:960px;margin:2rem auto;padding:0 1rem;color:#1d2433}}
+table{{border-collapse:collapse;width:100%}}th,td{{padding:.6rem;border-bottom:1px solid #e3e6ec;text-align:left;vertical-align:middle}}
+th small{{display:block;font-weight:400;color:#5b6475}}.track{{position:relative;height:14px;background:#f0f2f5;border-radius:3px;margin:.2rem 0}}
+.bar{{position:absolute;top:3px;height:8px;border-radius:2px}}.raw{{background:#8a94a6}}.andal{{background:#2f6fde}}
+.ci{{position:absolute;top:0;height:14px;background:rgba(47,111,222,.15);border-left:1px solid #9bb5e8;border-right:1px solid #9bb5e8}}
+td span{{font-variant-numeric:tabular-nums;color:#39414f}}</style>
+<h1>{html.escape(title)}</h1><p>Bars: observed rate. Shaded band: 95% Wilson interval. Same gateway and
+transport on both arms; <code>raw</code> has repairs, retries and failover off.</p>
+<table>{''.join(rows)}</table><p>Full tables: REPORT.md. Recompute: <code>andal report &lt;dir&gt;</code>.</p></html>
+"""
+
+
 def write(bench_dir: Path, ledger_path: Path) -> Path:
     summary = summarize(bench_dir, ledger_path)
     meta_path = bench_dir / "meta.json"
@@ -138,4 +191,5 @@ def write(bench_dir: Path, ledger_path: Path) -> Path:
     (bench_dir / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
     report = bench_dir / "REPORT.md"
     report.write_text(render(summary, meta), encoding="utf-8")
+    (bench_dir / "REPORT.html").write_text(render_html(summary, f"Andal bench: {bench_dir.name}"), encoding="utf-8")
     return report
