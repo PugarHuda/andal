@@ -236,3 +236,9 @@ def test_replay_reproduces_a_live_rescue_offline(tmp_path, monkeypatch):
     rows = replay.replay_dir(tmp_path / "traces", str(tmp_path / "replay.jsonl"))
     assert rows == [dict(rows[0], raw_usable=False, andal_usable=True, matches=True)]
     assert "Calls Andal rescued" in replay.render(rows)
+
+
+def test_pinned_request_never_fails_over_and_option_is_not_forwarded(tmp_path):
+    gw, seen = _portal({"oss-20b": [httpx.Response(503, text="busy")] * 4, "qwen": [ok("x")]}, tmp_path)
+    out, _ = gw.complete(dict(PLAIN, andal={"pin": True}))
+    assert set(seen) == {"oss-20b"} and out.status == 503

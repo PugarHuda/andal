@@ -10,3 +10,5 @@ jobs:
       - run: uv run --no-sync pytest -q
       - run: uv run --no-sync andal report evidence/pilot-gpt-oss-20b > /dev/null
       - run: uv run --no-sync andal doctor --ledger evidence/pilot-gpt-oss-20b/ledger.jsonl > /dev/null
+      - run: uv run --no-sync andal fuzz --out /tmp/fuzz.md
+      - run: docker build -q -t andal .

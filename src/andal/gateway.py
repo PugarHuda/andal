@@ -246,14 +246,15 @@ class Gateway:
         agent, not here), so it is always safe.
         """
         route = self.resolve(str(request.get("model", "")))
-        payload = {k: v for k, v in request.items() if k not in ("stream", "stream_options")}
+        opts = request.get("andal") if isinstance(request.get("andal"), dict) else {}
+        payload = {k: v for k, v in request.items() if k not in ("stream", "stream_options", "andal")}
         # per-model profile (written by `andal doctor --apply`) overrides the global knobs
         spec = self.config["models"].get(route.alias) or {}
         cfg = {**self.config, **{k: spec[k] for k in PROFILE_KEYS if k in spec}}
         out = Outcome(status=0, body=None, text="")
         if not route.raw and cfg["max_tokens_floor"] and payload.get("max_tokens"):
             payload["max_tokens"] = max(payload["max_tokens"], cfg["max_tokens_floor"])
-        cands = self.candidates(route)
+        cands = [route] if opts.get("pin") else self.candidates(route)  # pinned: this model or nothing
         current = route
         retries_left = 0 if route.raw else cfg["max_retries"] + len(cands) - 1
         hedge_after = cfg.get("hedge_after_seconds") or 0

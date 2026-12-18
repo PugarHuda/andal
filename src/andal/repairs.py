@@ -184,6 +184,18 @@ def is_usable(request: dict, response: dict) -> tuple[bool, str]:
         names = [((c.get("function") or {}).get("name")) for c in msg.get("tool_calls") or []]
         if forced not in names:
             return False, "forced_tool_missing"
+        # the forced call must carry the schema's required arguments: a call reduced to {} is
+        # rejected by the runtime anyway, so resample instead of delivering it
+        required = (_schemas(request).get(forced) or {}).get("required") or []
+        for c in msg.get("tool_calls") or []:
+            if (c.get("function") or {}).get("name") != forced:
+                continue
+            try:
+                args = json.loads((c.get("function") or {}).get("arguments") or "{}")
+            except (TypeError, ValueError):
+                return False, "forced_tool_args_invalid"
+            if not isinstance(args, dict) or any(k not in args for k in required):
+                return False, "forced_tool_args_incomplete"
     return True, ""
 
 

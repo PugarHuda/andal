@@ -242,3 +242,11 @@ def test_null_condition_lists_are_dropped_from_task_update():
     out, applied = R.repair_response(turn(), respond_with(tu_in))
     assert applied == [R.TASK_UPDATE]
     assert task_update_of(out) == {"expected_revision": 0, "operation": "start", "user_quote": USER, "objective": "o"}
+
+
+def test_forced_call_missing_required_args_is_not_usable():
+    tools = [{"type": "function", "function": {"name": "judge", "parameters": {
+        "type": "object", "properties": {"verdict": {"type": "string"}}, "required": ["verdict"]}}}]
+    req = {"tools": tools, "tool_choice": {"type": "function", "function": {"name": "judge"}}}
+    assert R.is_usable(req, resp(tool_calls=[call("judge", "{}")])) == (False, "forced_tool_args_incomplete")
+    assert R.is_usable(req, resp(tool_calls=[call("judge", '{"verdict": "done"}')]))[0] is True

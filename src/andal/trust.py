@@ -62,20 +62,24 @@ class ChatValidator:
     """A validator that asks one model through any OpenAI-compatible endpoint."""
 
     def __init__(self, model: str, base_url: str = "http://127.0.0.1:8787/v1", api_key: str | None = None,
-                 timeout: float = 90.0):
+                 timeout: float = 90.0, pin: bool = True):
         self.name = model
         self.model, self.base_url, self.timeout = model, base_url.rstrip("/"), timeout
+        # pin: ask the Andal gateway not to fail over. A vote must come from the model it is
+        # attributed to, or "independent validators" silently become one model voting twice.
+        self.pin = pin
         self.api_key = api_key or os.environ.get("ANDAL_GATEWAY_KEY") or "andal-local"
 
     def vote(self, prompt: str) -> Vote:
         started = time.monotonic()
         try:
+            body = {"model": self.model, "max_tokens": 800, "temperature": 0,
+                    "response_format": {"type": "json_object"},
+                    "messages": [{"role": "system", "content": POLICY}, {"role": "user", "content": prompt}]}
+            if self.pin:
+                body["andal"] = {"pin": True}
             r = httpx.post(f"{self.base_url}/chat/completions", timeout=self.timeout,
-                           headers={"Authorization": f"Bearer {self.api_key}"},
-                           json={"model": self.model, "max_tokens": 800, "temperature": 0,
-                                 "response_format": {"type": "json_object"},
-                                 "messages": [{"role": "system", "content": POLICY},
-                                              {"role": "user", "content": prompt}]})
+                           headers={"Authorization": f"Bearer {self.api_key}"}, json=body)
             r.raise_for_status()
             content = r.json()["choices"][0]["message"].get("content") or ""
             obj = whole_json(content) or {}  # strict: prose-wrapped JSON abstains
