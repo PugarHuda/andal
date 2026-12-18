@@ -19,11 +19,11 @@ OUT = ROOT / "_site"
 REPO = "https://github.com/PugarHuda/andal"
 VIDEO = "TPPqlTSFbqY"
 MORE = [  # reports whose headline is not a raw-vs-andal count
-    ("portal-gemma4", "Cortensor Portal, Gemma 4, during saturation: first reply usable 4/11, with Andal 10/11 (replayed byte for byte)"),
     ("portal-v2", "Portal failover chain while all three models returned router_capacity_full"),
 ]
 RUNS = [  # evidence dir, summary key, what is counted, title
     ("portal-oss-20b-t900", "portal/oss-20b", "delivered", "Cortensor Portal, gpt-oss-20b, during a partial service disruption"),
+    ("portal-gemma4", "portal/gemma4", "delivered", "Cortensor Portal, Gemma 4, two nights of saturation"),
     ("claude-haiku-control-n3", "claude-haiku", "pass", "Control arm: Claude Haiku 5.5, 3 runs per task"),
     ("openrouter-gpt-oss-20b-n3", "gpt-oss-20b", "pass", "OpenRouter gpt-oss-20b, 3 runs per task (stopped by provider 402s)"),
     ("pilot-gpt-oss-20b", "gpt-oss-20b", "pass", "OpenRouter gpt-oss-20b pilot"),
