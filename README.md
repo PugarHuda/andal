@@ -2,7 +2,7 @@
 
 # Andal
 
-[![ci](https://github.com/PugarHuda/andal/actions/workflows/ci.yml/badge.svg)](https://github.com/PugarHuda/andal/actions/workflows/ci.yml) ![tests](https://img.shields.io/badge/tests-95-informational) ![openminion](https://img.shields.io/badge/openminion-0.1.27-blue) ![license](https://img.shields.io/badge/license-MIT-green)
+[![ci](https://github.com/PugarHuda/andal/actions/workflows/ci.yml/badge.svg)](https://github.com/PugarHuda/andal/actions/workflows/ci.yml) ![tests](https://img.shields.io/badge/tests-96-informational) ![openminion](https://img.shields.io/badge/openminion-0.1.27-blue) ![license](https://img.shields.io/badge/license-MIT-green)
 
 **A reliability layer for OpenMinion agents on open models.** *Andal* is Indonesian for "reliable".
 
@@ -56,7 +56,7 @@ with Agent(agent_id="andal-gpt-oss-20b", tools=[...]) as agent:
 
 ```bash
 andal demo                                         # one-minute offline tour of all the live evidence below (add --pause to record it)
-pytest -q                                          # 95 tests; failure shapes come from recorded traffic
+pytest -q                                          # 96 tests; failure shapes come from recorded traffic
 andal fuzz                                         # 88 malformed outputs: raw 4 usable -> andal 60/60 repairable, 0 unsafe promotions
 andal replay evidence/portal-v2/traces             # recorded Portal answers re-run offline: raw vs andal, byte-identical check
 andal report evidence/portal-oss-20b-t900          # re-derives every number from committed JSONL
@@ -159,6 +159,7 @@ Two guard rails: the `raw/` arm never fails over (it is the baseline), and trust
 |---|---|---|---|
 | `evidence/portal-oss-20b-t900/` | **Cortensor Portal** `oss-20b`, during its "Partial service disruption" | **6/24 (25%) [95% CI 12–45%] → 13/16 (81%) [57–93%]**. The intervals do not overlap. | 0/4 → 0/4 (turns hit the 900 s timeout: p50 latency 112 s per call, about 8 calls per turn) |
 | `evidence/portal-v2/` | Portal `oss-20b` with failover and hedging, while all three Portal models returned `router_capacity_full` | live failover chain and tool-contract rescue, both replayed byte-identical in CI | 0/1 → 0/1 (timeouts) |
+| `evidence/portal-gemma4/` | **Cortensor Portal** `gemma4`, during saturation (snapshot of a run in progress) | first reply usable 4/11 → **10/11 with Andal** (replayed byte-identical). Strict counterfactual: 9/11 | `long_answer` 1/1 → 1/1; `tool_single`: raw gave a canned reply, andal still running |
 | `evidence/pilot-gpt-oss-20b/` | OpenRouter `gpt-oss-20b` | see REPORT.md | 6/7 → 6/7 (N=1). It found the closure-judge null-argument and `task_update` failure modes, which are now repaired |
 
 The Portal run shows what the gateway is for. On the same agent traffic, Andal turned three out of four failed upstream calls into responses OpenMinion could use, including live `forced_tool_emulated` recoveries from Portal's `model_tool_contract_violation`. At the call level the difference is statistically clear.

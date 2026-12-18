@@ -96,6 +96,8 @@ def cmd_replay(args) -> int:
 
     rows = replay.replay_dir(args.traces)
     text = replay.render(rows)
+    if args.strict:  # counterfactual: the strict profile on the same recorded answers
+        text += "\n" + replay.render_strict(rows, replay.replay_dir(args.traces, strict=True))
     if args.out:
         Path(args.out).parent.mkdir(parents=True, exist_ok=True)
         Path(args.out).write_text(text, encoding="utf-8")
@@ -290,6 +292,7 @@ def main(argv: list[str] | None = None) -> int:
     rp = sub.add_parser("replay", help="replay recorded traces offline and re-check every rescue")
     rp.add_argument("traces", help="trace directory (written with ANDAL_TRACE_DIR)")
     rp.add_argument("--out", default=None, help="also write the markdown report here")
+    rp.add_argument("--strict", action="store_true", help="also replay under strict: true and compare")
     rp.set_defaults(fn=cmd_replay)
 
     fz = sub.add_parser("fuzz", help="deterministic contract fuzz of the repair layer (offline)")

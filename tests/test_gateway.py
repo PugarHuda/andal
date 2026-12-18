@@ -362,12 +362,14 @@ def test_strict_profile_resamples_instead_of_reinterpreting(tmp_path):
     schema = {"type": "object", "additionalProperties": False, "required": ["kind"],
               "properties": {"kind": {"type": "string"}, "refs": {"type": "array"}}}
     call = lambda args: [{"id": "c1", "type": "function", "function": {"name": "submit_output", "arguments": args}}]
-    answers = [ok(tool_calls=call('{"kind": "x", "refs": null}'), finish="tool_calls")]
-    gw, _ = _portal({"oss-20b": answers}, tmp_path, strict=True)
+    answers = [ok(tool_calls=call('{"kind": "x", "refs": null}'), finish="tool_calls"),
+               ok(tool_calls=call('{"kind": "x"}'), finish="tool_calls")]
+    gw, seen = _portal({"oss-20b": answers}, tmp_path, strict=True)
     request = {"model": "portal/oss-20b", "messages": [{"role": "user", "content": "q"}],
                "tools": [{"type": "function", "function": {"name": "submit_output", "parameters": schema}}]}
     out, _ = gw.complete(request)
     args = json.loads(out.body["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"])
-    assert args == {"kind": "x", "refs": None}  # delivered as sent: OpenMinion's validator decides
+    # the null is never rewritten: strict asks the model again, with the reason, and delivers its own fix
+    assert args == {"kind": "x"} and out.repairs == ["retry:tool_args_off_schema", R.REASK]
     assert not [r for r in out.repairs if R.repair_class(r) == "lenient"]
     assert G.replay_config(gw.config)["strict"] is True

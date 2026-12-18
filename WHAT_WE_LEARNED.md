@@ -78,3 +78,11 @@ All of this comes from real traffic recorded by the Andal ledger, using OpenMini
 
     So the Portal gain does not depend on reinterpreting what the model said; it comes from asking again, failing over and decoding answers that were already right.
 
+26. **Strict mode has a price, and it is measurable offline.** We replayed the recorded Portal answers through the gateway twice, once with the default profile and once with `strict: true`:
+    - **gemma4:** the default profile delivers 10 of 11 calls; strict delivers 9 of 11.
+    - **oss-20b (`portal-v2`):** both deliver 1 of 2.
+
+    The only call strict loses is the one where the default had dropped a key the schema forbids. In strict mode, an off-schema call is not passed on: the gateway re-asks the model and states the reason. In that recorded call, failover had already used up the retries, so there was no attempt left.
+
+    This gives operators a number for the trade-off before they switch strict mode on. It costs nothing to compute, because it comes from traces that are already recorded.
+
