@@ -45,7 +45,7 @@ def write_agents(home: Path, gateway_url: str, aliases: list[str]) -> Path:
             # The agent-level override is what a plain Agent(agent_id=...) run uses;
             # model_connections only applies when a run names a connection.
             a["provider_config_overrides"] = {
-                "model": model, "api_key": "andal-local", "base_url": gateway_url.rstrip("/"),
+                "model": model, "api_key": os.environ.get("ANDAL_GATEWAY_KEY") or "andal-local", "base_url": gateway_url.rstrip("/"),
                 "timeout_seconds": 600, "max_tokens": 2048,
             }
             # the connection id must equal the agent provider: OpenMinion looks the
@@ -57,7 +57,7 @@ def write_agents(home: Path, gateway_url: str, aliases: list[str]) -> Path:
                     "models": [("raw/" if raw else "") + alias],
                     "provider": "openai",
                     "provider_config_overrides": {
-                        "api_key": "andal-local",
+                        "api_key": os.environ.get("ANDAL_GATEWAY_KEY") or "andal-local",
                         "api_key_env": "ANDAL_GATEWAY_KEY",
                         "base_url": gateway_url.rstrip("/"),
                         # generous: the gateway enforces its own deadlines
@@ -72,7 +72,7 @@ def write_agents(home: Path, gateway_url: str, aliases: list[str]) -> Path:
     # The openai adapter reads its key from providers.openai, not from the
     # per-connection override, so the gateway placeholder key lives here too.
     doc["providers"]["openai"].update(
-        {"api_key": "andal-local", "base_url": gateway_url.rstrip("/"), "timeout_seconds": 600, "max_tokens": 2048}
+        {"api_key": os.environ.get("ANDAL_GATEWAY_KEY") or "andal-local", "base_url": gateway_url.rstrip("/"), "timeout_seconds": 600, "max_tokens": 2048}
     )
     path = home / ".openminion" / "agents.json"
     # plain utf-8, never a BOM: OpenMinion's loader rejects BOM-prefixed JSON (#1055)

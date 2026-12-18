@@ -53,6 +53,7 @@ def retry_reason(status: int, body: dict | None, text: str) -> str:
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "listen": "127.0.0.1:8787",
+    "gateway_key": "",  # set (or ANDAL_GATEWAY_KEY) to require "Authorization: Bearer <key>"
     "ledger": "runs/ledger.jsonl",
     "trace_dir": "",  # set (or ANDAL_TRACE_DIR) to keep full request/response bodies
     "timeout_seconds": 300,  # Portal cold starts measured at ~160 s
@@ -97,6 +98,7 @@ def load_config(path: str | None) -> dict:
                 cfg[key].update(value)
             else:
                 cfg[key] = value
+    cfg["gateway_key"] = os.environ.get("ANDAL_GATEWAY_KEY", cfg.get("gateway_key", ""))
     return cfg
 
 
@@ -307,9 +309,26 @@ def make_handler(gw: Gateway):
                 return self._send(200, b'{"ok":true}')
             self._send(404, b'{"error":"not found"}')
 
+        def _refuse(self) -> bool:
+            """Block browser-driven requests (CSRF, DNS rebinding) to this credentialed proxy."""
+            host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]").lower()
+            if host not in ("127.0.0.1", "localhost", "::1") and not gw.config.get("gateway_key"):
+                self._send(403, b'{"error":"non-loopback Host; set gateway_key to serve remotely"}')
+                return True
+            if "application/json" not in (self.headers.get("Content-Type") or ""):
+                self._send(415, b'{"error":"Content-Type must be application/json"}')
+                return True
+            key = gw.config.get("gateway_key")
+            if key and self.headers.get("Authorization") != f"Bearer {key}":
+                self._send(401, b'{"error":"bad gateway key"}')
+                return True
+            return False
+
         def do_POST(self):
             if not self.path.rstrip("/").endswith("/chat/completions"):
                 return self._send(404, b'{"error":"only /v1/chat/completions is proxied"}')
+            if self._refuse():
+                return None
             started = time.monotonic()
             try:
                 request = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
@@ -335,6 +354,8 @@ def make_handler(gw: Gateway):
 
 def serve(config: dict) -> ThreadingHTTPServer:
     host, port = config["listen"].rsplit(":", 1)
+    if host not in ("127.0.0.1", "localhost", "::1") and not config.get("gateway_key"):
+        raise SystemExit("refusing to listen on a non-loopback address without gateway_key / ANDAL_GATEWAY_KEY")
     gw = Gateway(config)
     server = ThreadingHTTPServer((host, int(port)), make_handler(gw))
     server.gateway = gw  # type: ignore[attr-defined]

@@ -79,6 +79,12 @@ Every repair below comes from a failure shape we captured from a real model. The
 
 The gateway repairs only what it can repair unambiguously. Everything else it resamples. The `raw/` arm logs `would_repair` without acting, so the same ledger measures how often each model needs help.
 
+## Security notes
+
+- The gateway holds upstream API keys, so it only accepts `application/json` requests with a loopback `Host`. That blocks cross-site requests and DNS rebinding. Set `ANDAL_GATEWAY_KEY` to require a bearer key; it is required before the gateway will listen on a non-loopback address.
+- Text is promoted to a tool call only when the whole message is the call. JSON inside prose, such as a quoted injected tool result, stays text. Dangerous tools still go through OpenMinion's approval policy.
+- Trust-gate validators must reply with exactly one JSON object, or they abstain. The task and arguments reach them JSON-encoded inside `<untrusted>` markers.
+
 ## Evidence
 
 The first `raw` vs `andal` pilot on gpt-oss-20b is in `evidence/pilot-gpt-oss-20b/`: 7 tasks, N=1, 103 ledger lines. It found two new failure modes that are now repaired: the closure-judge null argument and the `task_update` contract. See `WHAT_WE_LEARNED.md`. A full 4-model, N=3 run is next. See `STATUS.md`.

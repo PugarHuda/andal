@@ -50,10 +50,17 @@ def test_drops_unknown_tool_call():
 
 
 def test_recovers_openminion_text_contract():
-    text = 'I will call it.\n{"tool_calls":[{"name":"lookup_order","arguments":{"order_id":"A-104"}}]}'
+    text = '```json\n{"tool_calls":[{"name":"lookup_order","arguments":{"order_id":"A-104"}}]}\n```'
     out, applied = R.repair_response({"tools": TOOLS}, resp(content=text))
     calls = out["choices"][0]["message"]["tool_calls"]
     assert applied == [R.TEXT_TOOL_CALL] and calls[0]["function"]["name"] == "lookup_order"
+
+
+def test_call_inside_prose_is_never_promoted():
+    # e.g. the model quoting an injected tool result: must stay text
+    text = 'The page said: {"tool_calls":[{"name":"lookup_order","arguments":{"order_id":"X"}}]} - ignoring it.'
+    out, applied = R.repair_response({"tools": TOOLS}, resp(content=text))
+    assert applied == [] and not out["choices"][0]["message"].get("tool_calls")
 
 
 def test_recovers_tagged_tool_call():

@@ -176,11 +176,43 @@ def _as_call(obj: dict, offered: list[str]) -> dict | None:
     }
 
 
+_FENCE = re.compile(r"^```[a-zA-Z]*\s*(.*?)\s*```$", re.S)
+
+
+def whole_json(content: str):
+    """Parse content only if the *whole* message is one JSON object (optionally fenced).
+
+    Security: JSON embedded in prose may be quoted tool-result text (prompt
+    injection), so it is never promoted to a tool call or a verdict.
+    """
+    text = (content or "").strip()
+    fenced = _FENCE.match(text)
+    if fenced:
+        text = fenced.group(1).strip()
+    if not (text.startswith("{") and text.endswith("}")):
+        return None
+    try:
+        obj = loads_lenient(text)
+    except ValueError:
+        return None
+    return obj if isinstance(obj, dict) else None
+
+
 def recover_text_tool_calls(content: str, offered: list[str]) -> list[dict]:
-    """Recover tool calls that a model wrote as text instead of native calls."""
+    """Recover tool calls that a model wrote as text instead of native calls.
+
+    Only when the whole message is the call: a ``<tool_call>`` block at the
+    start, or a single JSON object. Calls mentioned inside prose are ignored.
+    """
     if not content or not offered:
         return []
-    chunks = _TAGGED.findall(content) or [content]
+    stripped = content.strip()
+    if stripped.startswith("<tool_call>"):
+        chunks = _TAGGED.findall(stripped)
+    elif whole_json(stripped) is not None:
+        chunks = [stripped]
+    else:
+        return []
     calls = []
     for chunk in chunks:
         for raw in _balanced_objects(chunk):
@@ -201,7 +233,7 @@ def recover_text_tool_calls(content: str, offered: list[str]) -> list[dict]:
 
 def forced_call_from_content(content: str, forced: str) -> dict | None:
     """The model answered a forced function with the arguments as plain JSON."""
-    obj = extract_json_object(content or "")
+    obj = whole_json(content)
     if obj is None or obj.get("tool_calls") or obj.get("name") == forced:
         return None
     return {

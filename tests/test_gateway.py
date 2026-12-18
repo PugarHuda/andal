@@ -133,3 +133,22 @@ def test_portal_tool_contract_502_switches_to_emulated_forced_call(tmp_path):
     assert out.repairs[:2] == ["retry:upstream_tool_contract", _R.FORCED_EMULATED]
     assert _R.FORCED_FROM_CONTENT in out.repairs and _R.SCHEMA_CONFORMED in out.repairs
     assert "tools" not in seen[1] and "submit_output" in seen[1]["messages"][-1]["content"]
+
+
+def test_handler_blocks_browser_style_requests(tmp_path):
+    import threading
+    import httpx as _httpx
+    from andal import gateway as _G
+    cfg = _G.load_config(None)
+    cfg.update(ledger=str(tmp_path / "l.jsonl"), listen="127.0.0.1:0")
+    server = _G.serve(cfg)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_address[1]}/v1/chat/completions"
+    try:
+        # text/plain is what a cross-site form/fetch can send without a CORS preflight
+        assert _httpx.post(url, content=b"{}", headers={"Content-Type": "text/plain"}).status_code == 415
+        assert _httpx.post(url, json={}, headers={"Host": "evil.example"}).status_code == 403
+        server.gateway.config["gateway_key"] = "k"
+        assert _httpx.post(url, json={}, headers={"Authorization": "Bearer nope"}).status_code == 401
+    finally:
+        server.shutdown()
