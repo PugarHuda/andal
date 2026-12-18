@@ -44,7 +44,7 @@ with Agent(agent_id="andal-gpt-oss-20b", tools=[...]) as agent:
 ### Verify offline, no API key needed
 
 ```bash
-pytest -q                                          # 45 tests; failure shapes come from recorded traffic
+pytest -q                                          # 51 tests; failure shapes come from recorded traffic
 andal report evidence/pilot-gpt-oss-20b            # re-derives every number from committed JSONL
 andal doctor --ledger evidence/pilot-gpt-oss-20b/ledger.jsonl
 ```
@@ -87,7 +87,12 @@ The gateway repairs only what it can repair unambiguously. Everything else it re
 
 ## Evidence
 
-The first `raw` vs `andal` pilot on gpt-oss-20b is in `evidence/pilot-gpt-oss-20b/`: 7 tasks, N=1, 103 ledger lines. It found two new failure modes that are now repaired: the closure-judge null argument and the `task_update` contract. See `WHAT_WE_LEARNED.md`. A full 4-model, N=3 run is next. See `STATUS.md`.
+| Run | Upstream | Calls delivered as HTTP 200 (raw → andal) | Task pass (raw → andal) |
+|---|---|---|---|
+| `evidence/portal-oss-20b-t900/` | **Cortensor Portal** `oss-20b`, during its "Partial service disruption" | **6/24 (25%) → 13/16 (81%)** | 0/4 → 0/4 (turns hit the 900 s timeout: p50 latency 112 s per call, about 8 calls per turn) |
+| `evidence/pilot-gpt-oss-20b/` | OpenRouter `gpt-oss-20b` | see REPORT.md | 6/7 → 6/7 (N=1). It found the closure-judge null-argument and `task_update` failure modes, which are now repaired |
+
+The Portal run shows what the gateway is for: the same agent traffic, where Andal turned three out of four failed upstream calls into responses OpenMinion could use. This includes live `forced_tool_emulated` recoveries from Portal's `model_tool_contract_violation`. A longer-timeout Portal run is in progress (see `STATUS.md`). Every number can be re-derived with `andal report <dir>`.
 
 ## Layout
 
