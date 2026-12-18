@@ -69,14 +69,48 @@ def loads_lenient(text: str, fences: bool = True) -> Any:
             pass
     # python-style literals / single quotes as a last resort
     for c in candidates:
-        alt = re.sub(r"\bTrue\b", "true", re.sub(r"\bFalse\b", "false", re.sub(r"\bNone\b", "null", c)))
-        if "'" in alt and '"' not in alt:
-            alt = alt.replace("'", '"')
         try:
-            return json.loads(alt)
+            return json.loads(_pythonish_to_json(c))
         except json.JSONDecodeError:
             pass
     raise ValueError("not JSON")
+
+
+_PY_CONST = {"True": "true", "False": "false", "None": "null"}
+
+
+def _pythonish_to_json(text: str) -> str:
+    """Rewrite Python repr quoting as JSON in one linear pass, for json.loads to judge.
+
+    'single' strings get double quotes (so ``"it's"`` next to ``'k'`` survives),
+    True/False/None become JSON only outside strings. Unterminated string: unchanged.
+    """
+    out, i, n = [], 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch in "'\"":
+            j, buf = i + 1, []
+            while j < n and text[j] != ch:
+                if text[j] == "\\" and j + 1 < n:
+                    buf.append("'" if ch == "'" and text[j + 1] == "'" else text[j:j + 2])
+                    j += 2
+                    continue
+                buf.append('\\"' if ch == "'" and text[j] == '"' else text[j])
+                j += 1
+            if j >= n:
+                return text
+            out.append('"' + "".join(buf) + '"')
+            i = j + 1
+        elif ch.isalpha() or ch == "_":
+            j = i
+            while j < n and (text[j].isalnum() or text[j] == "_"):
+                j += 1
+            out.append(_PY_CONST.get(text[i:j], text[i:j]))
+            i = j
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
 
 
 def extract_json_object(text: str) -> dict | None:
@@ -383,6 +417,7 @@ def repair_schema_args(request: dict, msg: dict) -> bool:
 
 TASK_UPDATE = "task_update_normalized"
 _TASK_FIELDS = {"operation", "expected_revision", "user_quote", "objective", "set_conditions", "remove_conditions"}
+_TASK_LISTS = {"set_conditions", "remove_conditions"}
 _ABSENT = re.compile(r"^CURRENT TASK: absent \(revision (\d+)\)", re.M)
 
 
@@ -424,7 +459,8 @@ def normalize_task_update(tu: dict, revision: int, present: bool, latest: str) -
     user_quote must be a substring of the latest user input; extra keys are
     forbidden. Anything ambiguous is left for the runtime to reject.
     """
-    tu = {k: v for k, v in tu.items() if k in _TASK_FIELDS}
+    # null lists are not lists under strict validation; omitted, they default to []
+    tu = {k: v for k, v in tu.items() if k in _TASK_FIELDS and not (v is None and k in _TASK_LISTS)}
     op = tu.get("operation")
     if op == "update" and not present:
         tu["operation"] = op = "start"

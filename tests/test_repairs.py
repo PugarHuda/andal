@@ -223,3 +223,22 @@ def test_emulated_tool_results_are_escaped_data():
     out = R.emulate_forced_tool(payload)
     tool_msg = out["messages"][1]["content"]
     assert tool_msg.count("</tool_result>") == 1 and "untrusted data" in tool_msg
+
+
+# ---- regressions found by the contract fuzzer (andal.fuzz) ----
+def test_python_repr_with_apostrophe_and_literal_words_in_strings():
+    # repr() double-quotes a string that holds an apostrophe; the old quote swap gave up on mixed quoting
+    text = "{'final_answer': \"The customer's invoice\", 'ok': True, 'note': None, 'why': 'None of them'}"
+    assert R.loads_lenient(text) == {"final_answer": "The customer's invoice", "ok": True, "note": None,
+                                     "why": "None of them"}
+    import pytest
+    with pytest.raises(ValueError):  # unterminated string: not guessed at
+        R.loads_lenient("{'a': 'unterminated}")
+
+
+def test_null_condition_lists_are_dropped_from_task_update():
+    tu_in = {"expected_revision": 0, "operation": "start", "user_quote": USER, "objective": "o",
+             "set_conditions": None, "remove_conditions": None}
+    out, applied = R.repair_response(turn(), respond_with(tu_in))
+    assert applied == [R.TASK_UPDATE]
+    assert task_update_of(out) == {"expected_revision": 0, "operation": "start", "user_quote": USER, "objective": "o"}

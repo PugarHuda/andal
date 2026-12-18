@@ -154,3 +154,85 @@ def test_handler_blocks_browser_style_requests(tmp_path):
         assert _httpx.post(url, json={}, headers={"Authorization": "Bearer nope"}).status_code == 401
     finally:
         server.shutdown()
+
+
+# ---- failover, hedging, hash chain, replay ---------------------------------------------
+
+def _portal(script_by_model, tmp_path, **cfg):
+    """A scripted Portal: each model has its own queue of answers."""
+    seen = []
+
+    def handler(req: httpx.Request):
+        model = json.loads(req.content)["model"]
+        seen.append(model)
+        item = script_by_model[model].pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    config = G.load_config(None)
+    config.update(ledger=str(tmp_path / "ledger.jsonl"), retry_sleep=False, **cfg)
+    config["upstreams"]["portal"]["api_key"] = "k"
+    return G.Gateway(config, transport=httpx.MockTransport(handler)), seen
+
+
+PLAIN = {"model": "portal/oss-20b", "messages": [{"role": "user", "content": "hi"}]}
+
+
+def test_dead_upstream_fails_over_to_next_model(tmp_path):
+    gw, seen = _portal({"oss-20b": [httpx.Response(503, text="busy")], "qwen": [ok("hello")]}, tmp_path)
+    out, _ = gw.complete(dict(PLAIN))
+    assert out.status == 200 and seen == ["oss-20b", "qwen"]
+    assert out.repairs == ["retry:http_503", "failover:portal/qwen"] and out.served_by == "portal/qwen"
+
+
+def test_raw_arm_never_fails_over(tmp_path):
+    gw, seen = _portal({"oss-20b": [httpx.Response(503, text="busy")]}, tmp_path)
+    out, _ = gw.complete(dict(PLAIN, model="raw/portal/oss-20b"))
+    assert out.status == 503 and seen == ["oss-20b"]
+
+
+def test_hedge_takes_the_first_usable_answer(tmp_path):
+    import threading
+    release = threading.Event()
+
+    def handler(req: httpx.Request):
+        if json.loads(req.content)["model"] == "oss-20b":
+            release.wait(5)  # the primary hangs
+            return ok("late")
+        return ok("fast")
+
+    config = G.load_config(None)
+    config.update(ledger=str(tmp_path / "l.jsonl"), retry_sleep=False, hedge_after_seconds=0.05)
+    config["upstreams"]["portal"]["api_key"] = "k"
+    gw = G.Gateway(config, transport=httpx.MockTransport(handler))
+    out, _ = gw.complete(dict(PLAIN))
+    release.set()
+    assert out.body["choices"][0]["message"]["content"] == "fast" and out.served_by == "portal/qwen"
+    assert [t.get("won") for t in out.trail if t["alias"] == "portal/qwen"] == [True]
+
+
+def test_ledger_is_hash_chained_and_tamper_evident(tmp_path):
+    gw, _ = _portal({"oss-20b": [ok("a"), ok("b")]}, tmp_path)
+    for _ in range(2):
+        out, route = gw.complete(dict(PLAIN))
+        gw.record(dict(PLAIN), out, route, G.time.monotonic())
+    path = tmp_path / "ledger.jsonl"
+    assert G.verify_ledger(path) == (2, 0, [])
+    lines = path.read_text().splitlines()
+    path.write_text(lines[0].replace('"status": 200', '"status": 500') + "\n" + lines[1] + "\n")
+    assert G.verify_ledger(path)[2]  # the edit is detected
+
+
+def test_replay_reproduces_a_live_rescue_offline(tmp_path, monkeypatch):
+    from andal import replay
+    contract_502 = httpx.Response(502, json={"error": {"code": "model_tool_contract_violation"}})
+    gw, _ = _portal({"oss-20b": [contract_502, ok('{"a": 1}')]}, tmp_path)
+    monkeypatch.setenv("ANDAL_TRACE_DIR", str(tmp_path / "traces"))
+    req = dict(PLAIN, tools=TOOLS, tool_choice=FORCED)
+    out, route = gw.complete(req)
+    gw.record(req, out, route, G.time.monotonic())
+    assert out.status == 200 and "forced_tool_emulated" in out.repairs
+    rows = replay.replay_dir(tmp_path / "traces", str(tmp_path / "replay.jsonl"))
+    assert rows == [dict(rows[0], raw_usable=False, andal_usable=True, matches=True)]
+    assert "Calls Andal rescued" in replay.render(rows)

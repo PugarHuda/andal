@@ -22,6 +22,11 @@ ADVICE = {
     "max_tokens_escalated": "Reasoning consumed the whole max_tokens budget and returned nothing. Raise max_tokens_floor.",
     "task_update_normalized": "Model broke OpenMinion's task_update contract (e.g. 'update' on an absent task), which "
         "surfaces as 'Please restate the current task' (openminion#719/#895). Andal fixes the unambiguous cases.",
+    "retry:upstream_tool_contract": "Cortensor Portal rejected the model's tool arguments server-side (HTTP 502 "
+        "model_tool_contract_violation, without returning them). Andal re-asks for plain JSON arguments and builds "
+        "the call itself (forced_tool_emulated).",
+    "retry:network": "Upstream timed out or dropped the connection. Configure fallbacks and hedging for this model.",
+    "failover": "The primary upstream failed and Andal served the call from the next fallback model.",
     "tool_args_schema_conformed": "Tool arguments violated the offered schema (null for a non-nullable optional, "
         "unknown keys). This is what made the closure judge report 'judgment unavailable'.",
 }
@@ -43,7 +48,7 @@ def diagnose(lines: list[dict]) -> dict:
         fixes, would, errors = Counter(), Counter(), Counter()
         escalated_to = 0
         for r in rows:
-            fixes.update(x.split(":")[0] if x.startswith("max_tokens") else x for x in r["repairs"])
+            fixes.update(x.split(":")[0] if x.startswith(("max_tokens", "failover")) else x for x in r["repairs"])
             would.update(r["would_repair"])
             if r["status"] != 200:
                 errors[str(r["status"])] += 1
@@ -55,12 +60,18 @@ def diagnose(lines: list[dict]) -> dict:
         if escalated_to:
             profile["max_tokens_floor"] = escalated_to
         latencies = sorted(r["latency_ms"] for r in rows)
+        failed = sum(r["status"] != 200 for r in rows)
+        if n >= 5 and failed / n >= 0.2:
+            # an unreliable upstream: start a backup request at its median latency
+            profile["hedge_after_seconds"] = max(5, round(latencies[n // 2] / 1000))
         out[alias] = {
             "calls": n,
             "calls_needing_repair": needs,
             "repair_rate": round(needs / n, 3) if n else 0,
             "http_errors": dict(errors),
             "p50_latency_ms": latencies[n // 2] if n else None,
+            "p95_latency_ms": latencies[min(n - 1, int(n * 0.95))] if n else None,
+            "failure_rate": round(failed / n, 3) if n else 0,
             "defects": dict(defects.most_common()),
             "advice": [ADVICE[k] for k, _ in defects.most_common() if k in ADVICE],
             "profile": profile,
@@ -78,3 +89,19 @@ def render(diag: dict) -> str:
         lines += [""] + [f"> {a}" for a in d["advice"]]
         lines += ["", "Suggested gateway profile: `" + json.dumps(d["profile"]) + "`", ""]
     return "\n".join(lines)
+
+
+def apply(diag: dict, config_path: str | Path) -> Path:
+    """Write each model's suggested profile into the gateway config (closing the loop:
+    observe in the ledger -> diagnose -> tune the gateway). Other settings are kept."""
+    path = Path(config_path)
+    cfg = json.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else {}
+    models = cfg.setdefault("models", {})
+    from .gateway import DEFAULT_CONFIG
+    for alias, d in diag.items():
+        base = dict(DEFAULT_CONFIG["models"].get(alias, {}), **models.get(alias, {}))
+        if not base:
+            continue  # not a gateway alias (e.g. a model id passed straight through)
+        models[alias] = dict(base, **d["profile"])
+    path.write_text(json.dumps(cfg, indent=1) + "\n", encoding="utf-8")
+    return path

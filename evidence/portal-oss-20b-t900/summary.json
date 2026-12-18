@@ -42,7 +42,12 @@
     "passed": 0,
     "runs": 1
    }
-  }
+  },
+  "tokens": 33769,
+  "tokens_per_pass": null,
+  "seconds_per_pass": null,
+  "trajectory_ok": 0,
+  "trajectory_checked": 0
  },
  "portal/oss-20b|raw": {
   "alias": "portal/oss-20b",
@@ -85,6 +90,11 @@
     "passed": 0,
     "runs": 1
    }
-  }
+  },
+  "tokens": 16564,
+  "tokens_per_pass": null,
+  "seconds_per_pass": null,
+  "trajectory_ok": 0,
+  "trajectory_checked": 0
  }
 }

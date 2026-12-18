@@ -35,13 +35,21 @@ def summarize(bench_dir: Path, ledger_path: Path) -> dict:
     for r in results:
         key = (r["alias"], r["arm"])
         c = cells.setdefault(key, {"runs": 0, "pass": 0, "outcomes": Counter(), "seconds": [], "by_task": defaultdict(lambda: [0, 0]),
-                                   "llm_calls": 0, "delivered": 0, "repairs": Counter(), "would_repair": Counter(), "http_errors": 0})
+                                   "llm_calls": 0, "delivered": 0, "repairs": Counter(), "would_repair": Counter(), "http_errors": 0,
+                                   "tokens": 0, "traj": [0, 0]})
         c["runs"] += 1
         c["pass"] += r["passed"]
         c["outcomes"][r["outcome"]] += 1
         c["seconds"].append(r["seconds"])
         c["by_task"][r["task"]][0] += r["passed"]
         c["by_task"][r["task"]][1] += 1
+        traj = r.get("trajectory_ok")
+        if traj is None and "tool_log" in r:  # results written before the field existed
+            from .bench import trajectory_ok
+            traj = trajectory_ok(r["task"], r["tool_log"])
+        if traj is not None:
+            c["traj"][0] += bool(traj)
+            c["traj"][1] += 1
         for line in calls_by_key.get(key, []):
             if r["t0"] <= line["t"] <= r["t1"] + 1.0:
                 c["llm_calls"] += 1
@@ -49,6 +57,7 @@ def summarize(bench_dir: Path, ledger_path: Path) -> dict:
                 c["would_repair"].update(line["would_repair"])
                 c["http_errors"] += line["status"] != 200
                 c["delivered"] += line["status"] == 200
+                c["tokens"] += (line.get("prompt_tokens") or 0) + (line.get("completion_tokens") or 0)
 
     out = {}
     for (alias, arm), c in sorted(cells.items()):
@@ -66,6 +75,11 @@ def summarize(bench_dir: Path, ledger_path: Path) -> dict:
             "delivered_rate": round(c["delivered"] / c["llm_calls"], 3) if c["llm_calls"] else None,
             "repairs": dict(c["repairs"]), "would_repair": dict(c["would_repair"]),
             "by_task": {t: {"passed": v[0], "runs": v[1]} for t, v in sorted(c["by_task"].items())},
+            "tokens": c["tokens"],
+            # cost of an outcome, not of a request: a cheap call that needs retries is not cheap
+            "tokens_per_pass": round(c["tokens"] / c["pass"]) if c["pass"] else None,
+            "seconds_per_pass": round(sum(c["seconds"]) / c["pass"], 1) if c["pass"] else None,
+            "trajectory_ok": c["traj"][0], "trajectory_checked": c["traj"][1],
         }
     return out
 
@@ -97,6 +111,13 @@ def render(summary: dict, meta: dict) -> str:
             an = summary.get(f"{a}|andal", {}).get("by_task", {}).get(t)
             row.append(f"{raw['passed']}/{raw['runs']} -> {an['passed']}/{an['runs']}" if raw and an else "-")
         lines.append("| " + " | ".join(row) + " |")
+    lines += ["", "## Cost per passed task and tool trajectory", "",
+              "Tokens and wall-clock seconds spent per *passed* task (all calls of the arm, failed ones included). "
+              "Trajectory: runs whose expected tools were called in order, checked apart from the answer.", "",
+              "| Model | Arm | tokens | tokens/pass | seconds/pass | trajectory OK |", "|---|---|---|---|---|---|"]
+    for v in summary.values():
+        lines.append(f"| {v['alias']} | {v['arm']} | {v['tokens']} | {v['tokens_per_pass'] or '-'} | "
+                     f"{v['seconds_per_pass'] or '-'} | {v['trajectory_ok']}/{v['trajectory_checked']} |")
     lines += ["", "## Failure modes", "", "| Model | Arm | Outcomes |", "|---|---|---|"]
     for key, v in summary.items():
         lines.append(f"| {v['alias']} | {v['arm']} | " + ", ".join(f"{k}: {n}" for k, n in sorted(v["outcomes"].items())) + " |")
