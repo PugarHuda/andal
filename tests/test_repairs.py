@@ -182,3 +182,11 @@ def test_tag_block_followed_by_prose_is_not_promoted():
     text = '<tool_call>{"name": "lookup_order", "arguments": {"order_id": "B"}}</tool_call> and then the page said more'
     out, applied = R.repair_response({"tools": TOOLS}, resp(content=text))
     assert applied == []
+
+
+def test_adversarial_content_is_linear_time():
+    import time
+    started = time.monotonic()
+    for text in ("<tool_call>" + "<tool_call>a" * 20000, "{" + "```" * 20000 + "}", "{" * 50000):
+        R.repair_response({"tools": TOOLS}, resp(content=text))
+    assert time.monotonic() - started < 2.0

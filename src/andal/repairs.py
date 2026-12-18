@@ -21,12 +21,7 @@ UNKNOWN_TOOL_DROPPED = "unknown_tool_call_dropped"
 JSON_CONTENT = "json_content_extracted"
 FORCED_FROM_CONTENT = "forced_tool_call_from_content"
 
-_ONLY_TAGS = re.compile(r"(?:\s*<tool_call>.*?</tool_call>\s*)+", re.S)  # nothing but tag blocks
 _FENCE = re.compile(r"```(?:json|tool_call|tool_code)?\s*(.*?)```", re.S | re.I)
-_TAGGED = re.compile(
-    r"<(?:tool_call|function_call|tool_code)>\s*(.*?)\s*</(?:tool_call|function_call|tool_code)>",
-    re.S | re.I,
-)
 
 
 def _balanced_objects(text: str) -> list[str]:
@@ -177,8 +172,31 @@ def _as_call(obj: dict, offered: list[str]) -> dict | None:
     }
 
 
-_ONLY_TAGS = re.compile(r"(?:\s*<tool_call>.*?</tool_call>\s*)+", re.S)  # nothing but tag blocks
-_FENCE = re.compile(r"^```[a-zA-Z]*\s*(.*?)\s*```$", re.S)
+_TAG_NAMES = ("tool_call", "function_call", "tool_code")
+
+
+def _only_tag_blocks(text: str) -> list[str] | None:
+    """Inner texts if ``text`` is nothing but <tool_call>-style blocks, else None.
+
+    A linear scan (no regex backtracking): adversarial content cannot stall the gateway.
+    """
+    low, i, n, blocks = text.lower(), 0, len(text), []
+    while True:
+        while i < n and text[i].isspace():
+            i += 1
+        if i == n:
+            return blocks or None
+        for name in _TAG_NAMES:
+            opening, closing = f"<{name}>", f"</{name}>"
+            if low.startswith(opening, i):
+                end = low.find(closing, i + len(opening))
+                if end < 0:
+                    return None
+                blocks.append(text[i + len(opening):end].strip())
+                i = end + len(closing)
+                break
+        else:
+            return None
 
 
 def whole_json(content: str):
@@ -188,9 +206,10 @@ def whole_json(content: str):
     injection), so it is never promoted to a tool call or a verdict.
     """
     text = (content or "").strip()
-    fenced = _FENCE.match(text)
-    if fenced:
-        text = fenced.group(1).strip()
+    if text.startswith("```") and text.endswith("```") and len(text) > 6:  # one fenced block
+        text = text[3:-3]
+        text = text.split("\n", 1)[1] if "\n" in text and not text.lstrip().startswith("{") else text
+        text = text.strip()
     if not (text.startswith("{") and text.endswith("}")):
         return None
     try:
@@ -209,8 +228,9 @@ def recover_text_tool_calls(content: str, offered: list[str]) -> list[dict]:
     if not content or not offered:
         return []
     stripped = content.strip()
-    if _ONLY_TAGS.fullmatch(stripped):
-        chunks = _TAGGED.findall(stripped)
+    tagged = _only_tag_blocks(stripped)
+    if tagged:
+        chunks = tagged
     elif whole_json(stripped) is not None:
         chunks = [stripped]
     else:
