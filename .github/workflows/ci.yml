@@ -17,6 +17,7 @@ jobs:
       - run: for l in evidence/*/ledger*.jsonl; do uv run --no-sync andal verify-ledger "$l" || exit 1; done
       - run: uv run --no-sync andal otel evidence/portal-oss-20b-t900/ledger.jsonl --out /tmp/otel.json
       - run: uv run --no-sync andal demo > /dev/null
+      - run: bash scripts/judge_check.sh   # every check in JUDGES.md
   action:
     runs-on: ubuntu-latest
     steps:
